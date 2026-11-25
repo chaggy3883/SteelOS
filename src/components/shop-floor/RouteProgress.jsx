@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { CheckCircle2, CircleDot, ArrowRight } from 'lucide-react';
 import { stationName } from '@/lib/shopStations';
 import { getRouteProgress, routeLabel } from '@/lib/shopRoutes';
+import { laborMinutes } from '@/lib/laborAllocation';
 
 const STATE_CLASSES = {
   done: 'border-green-500/40 bg-green-500/10 text-green-700',
@@ -77,12 +78,12 @@ export function StationHistoryDialog({ piece, route, config, onClose }) {
                 <span className="font-medium">{stationName(log.station_id, config)}</span>
                 <span className={log.status === 'Complete' ? 'text-green-700' : 'text-muted-foreground'}>{log.status}{log.auto_paused ? ' (shift-end fail-safe)' : ''}</span>
               </div>
-              <p className="text-xs text-muted-foreground">{fmt(log.start_time)} • {log.elapsed_minutes || 0} min • Employee {log.employee_id || '—'}</p>
+              <p className="text-xs text-muted-foreground">{fmt(log.start_time)} • {Math.round(laborMinutes(log))} min{log.allocated_minutes != null && Math.round(laborMinutes(log)) !== (log.elapsed_minutes || 0) ? ` (of ${log.elapsed_minutes || 0} on the clock)` : ''} • Employee {log.employee_id || '—'}</p>
               {openId === log.id && (
                 <div className="mt-2 grid grid-cols-3 gap-1 border-t border-border pt-2 text-xs">
                   <span className="text-muted-foreground">Started</span><span className="col-span-2">{fmt(log.start_time)}</span>
                   <span className="text-muted-foreground">Ended</span><span className="col-span-2">{fmt(log.end_time)}</span>
-                  <span className="text-muted-foreground">Minutes</span><span className="col-span-2">{log.elapsed_minutes || 0}</span>
+                  <span className="text-muted-foreground">Minutes</span><span className="col-span-2">{Math.round(laborMinutes(log))}{log.allocated_minutes != null ? ` labor • ${log.elapsed_minutes || 0} on the clock` : ''}</span>
                   <span className="text-muted-foreground">Employee</span><span className="col-span-2">{log.employee_id || '—'}</span>
                   <span className="text-muted-foreground">Station #</span><span className="col-span-2">{log.station_id}</span>
                   <span className="text-muted-foreground">Log ID</span><span className="col-span-2 font-mono">{log.id}</span>

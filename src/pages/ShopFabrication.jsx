@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { db } from '@/api/apiClient';
 import { Button } from '@/components/ui/button';
@@ -34,11 +35,21 @@ import { buildDrawingIndex, getPieceDrawingStatus, pieceNeedsDrawingWarning, nor
 import { syncShopPieces } from '@/lib/shopPieceSync';
 import ShopPieceBlueprint from '@/components/shop/ShopPieceBlueprint';
 import AssemblyPartsTable from '@/components/projects/AssemblyPartsTable';
+import InspectionQueuePanel, { STAGE_LABEL } from '@/components/shop-floor/InspectionQueuePanel';
+import { laborMinutes, workerDayTieOut } from '@/lib/laborAllocation';
+import { closeStationLogs } from '@/lib/shopLaborClose';
+import { notifyUsersByRole } from '@/lib/notifyRoles';
 import {
   QrCode, ScanLine, ClipboardCheck, HardHat, PlayCircle, PauseCircle,
   CheckCircle2, Lock, X, Stamp, AlertTriangle, Ban, Printer, Camera,
-  Layers, Cpu,
+  Layers, Cpu, Bell, Repeat, FileText, Hourglass,
 } from 'lucide-react';
+
+// Who can approve/reject from the Inspection Queue panel (signed-in roles).
+// Scan-to-approve one piece in the QA gateway is unchanged.
+const INSPECTOR_ROLES = ['inspector', 'quality_manager', 'admin', 'super_admin'];
+// Who is told when a worker calls the inspector.
+const INSPECTOR_NOTIFY_ROLES = ['inspector', 'quality_manager'];
 
 // Station names come from the company's configured list (Admin > Shop
 // Stations & Routes; src/lib/shopStations.js) — the same six stations this
@@ -126,7 +137,17 @@ export default function ShopFabrication() {
   };
   const [loading, setLoading] = useState(true);
   const [scanValue, setScanValue] = useState('');
-  const [showBlueprint, setShowBlueprint] = useState(false);
+  // The piece whose drawing is open (null = none). Opening or closing a
+  // drawing is display only — it never starts, pauses or finishes a timer.
+  const [drawingPieceId, setDrawingPieceId] = useState(null);
+  // Continuous scan: scan piece after piece; each one is added to the list
+  // (and its time started) without opening anything or asking about the
+  // pieces already open. The camera stays open between scans.
+  const [continuousScan, setContinuousScan] = useState(false);
+  const scanInputRef = useRef(null);
+  const lastCameraScanRef = useRef({ value: '', at: 0 });
+  const [projects, setProjects] = useState([]);
+  const [tieOutData, setTieOutData] = useState(null); // { punches, employees }
   const [stampCredentials, setStampCredentials] = useState('');
   const [qaNotes, setQaNotes] = useState('');
   const [schedules, setSchedules] = useState([]);
@@ -139,7 +160,8 @@ export default function ShopFabrication() {
   const [selectedPieceMark, setSelectedPieceMark] = useState(null);
   const [stockUnitId, setStockUnitId] = useState(null);
   const [viewingStockUnitId, setViewingStockUnitId] = useState(null);
-  const [activeTab, setActiveTab] = useState('logs');
+  const [searchParams] = useSearchParams();
+  const [activeTab, setActiveTab] = useState(() => (searchParams.get('tab') === 'inspection' ? 'inspection' : 'logs'));
   const [logsAutoPausedOnly, setLogsAutoPausedOnly] = useState(false);
   // Second scan of an In_Fabrication piece with an active timer no longer
   // auto-completes — it offers a real Finish/Pause choice. { piece, log }.
@@ -280,24 +302,23 @@ export default function ShopFabrication() {
         db.entities.shop_schedules.list('-created_date', 200),
         db.entities.manager_overrides.list('-created_date', 200),
       ]);
+      db.entities.Project.list('name', 5000).then(setProjects).catch(() => {});
       setSchedules(scheduleData);
       setOverrides(overrideData);
 
+      // Every open log left from an earlier day — all of each worker's open
+      // pieces, not just one — stops at that day's shift end, each charged
+      // its share of the worker's time (closeStationLogs).
       const failSafeLogs = logsData.filter(isPastShiftEnd);
       let finalLogs = logsData;
       if (failSafeLogs.length > 0) {
-        const fixed = await Promise.all(failSafeLogs.map((log) => {
+        const endTimes = new Map(failSafeLogs.map((log) => {
           const started = new Date(log.start_time);
           const cutoff = new Date(started);
           cutoff.setHours(SHIFT_END_HOUR, 0, 0, 0);
-          const elapsed_minutes = Math.max(0, Math.round((cutoff.getTime() - started.getTime()) / 60000));
-          return db.entities.station_logs.update(log.id, {
-            status: 'Paused',
-            end_time: cutoff.toISOString(),
-            elapsed_minutes,
-            auto_paused: true,
-          });
+          return [log.id, (cutoff < started ? started : cutoff).toISOString()];
         }));
+        const fixed = await closeStationLogs(failSafeLogs, { status: 'Paused', endTimes, autoPaused: true, elapsedFloor: 0, knownLogs: logsData });
         const fixedIds = new Set(fixed.map((f) => f.id));
         finalLogs = logsData.map((log) => (fixedIds.has(log.id) ? fixed.find((f) => f.id === log.id) : log));
         toast({ title: 'Shift-end fail-safe applied', description: `${fixed.length} log(s) left running past shift end were auto-paused.` });
@@ -314,8 +335,35 @@ export default function ShopFabrication() {
   };
 
   const selectedPiece = useMemo(() => pieces.find((p) => p.id === selectedPieceId) || null, [pieces, selectedPieceId]);
+  const drawingPiece = useMemo(() => pieces.find((p) => p.id === drawingPieceId) || null, [pieces, drawingPieceId]);
   const pieceLogs = useMemo(() => stationLogs.filter((entry) => entry.piece_id === selectedPieceId), [stationLogs, selectedPieceId]);
-  const activeLog = useMemo(() => pieceLogs.find((entry) => entry.status === 'In_Progress'), [pieceLogs]);
+  const employeeKey = String(employeeId || '').trim();
+  // The selected piece's open log — this worker's own first (several workers
+  // can have the same piece open), else anyone's.
+  const activeLog = useMemo(() => pieceLogs.find((entry) => entry.status === 'In_Progress' && String(entry.employee_id || '').trim() === employeeKey)
+    || pieceLogs.find((entry) => entry.status === 'In_Progress'), [pieceLogs, employeeKey]);
+  // ---- The worker's open-pieces list ----
+  // Built from this worker's open station_logs (the source of truth — a
+  // tablet refresh rebuilds it exactly), one row per piece. Pieces stopped by
+  // the shift-end fail-safe come back as Paused rows to resume.
+  const openRows = useMemo(() => {
+    const byPiece = new Map();
+    stationLogs
+      .filter((l) => l.status === 'In_Progress' && String(l.employee_id || '').trim() === employeeKey)
+      .sort((a, b) => new Date(a.start_time) - new Date(b.start_time))
+      .forEach((log) => { if (!byPiece.has(log.piece_id)) byPiece.set(log.piece_id, log); });
+    const rows = [...byPiece.values()].map((log) => ({ log, piece: pieces.find((p) => p.id === log.piece_id), paused: false })).filter((r) => r.piece);
+    const openPieceIds = new Set(stationLogs.filter((l) => l.status === 'In_Progress').map((l) => l.piece_id));
+    const latestByPiece = new Map();
+    stationLogs.forEach((l) => { const prev = latestByPiece.get(l.piece_id); if (!prev || new Date(l.start_time) > new Date(prev.start_time)) latestByPiece.set(l.piece_id, l); });
+    stationLogs
+      .filter((l) => l.status === 'Paused' && l.auto_paused && String(l.employee_id || '').trim() === employeeKey && !openPieceIds.has(l.piece_id) && latestByPiece.get(l.piece_id)?.id === l.id)
+      .forEach((log) => {
+        const piece = pieces.find((p) => p.id === log.piece_id);
+        if (piece && !['Paint_Unlocked', 'Received', 'Paused'].includes(piece.workflow_status)) rows.push({ log, piece, paused: true });
+      });
+    return rows;
+  }, [stationLogs, pieces, employeeKey]);
   const autoPausedLogs = useMemo(() => pieceLogs.filter((entry) => entry.status === 'Paused' && entry.auto_paused), [pieceLogs]);
   const isFrozen = selectedPiece?.workflow_status === 'Inspector_Queue';
   // Received pieces are done with active floor work — confirmed complete and
@@ -330,9 +378,10 @@ export default function ShopFabrication() {
   // Voided pieces (removed from the detailer file) drop out of every queue.
   const livePieces = useMemo(() => (voidedPieceIds.size ? pieces.filter((p) => !voidedPieceIds.has(p.id)) : pieces), [pieces, voidedPieceIds]);
   const pausedPieces = useMemo(() => livePieces.filter((p) => p.workflow_status === 'Paused'), [livePieces]);
-  const pieceElapsedMinutes = (pieceId) => stationLogs
+  // Labor minutes banked on a piece (allocated share, else raw elapsed).
+  const pieceElapsedMinutes = (pieceId) => Math.round(stationLogs
     .filter((entry) => entry.piece_id === pieceId)
-    .reduce((sum, entry) => sum + (entry.elapsed_minutes || 0), 0);
+    .reduce((sum, entry) => sum + laborMinutes(entry), 0));
   // Module 10b real-time priority sync: Expedite_Part overrides always sort
   // first, then each piece's project priority_weight from the Scheduler
   // Matrix — a single shared function (shopOpsMetrics.js) keeps this in sync
@@ -392,12 +441,6 @@ export default function ShopFabrication() {
     return layoutApproved ? '2_Weld' : '1_Layout';
   };
 
-  // Mirrors the "Ready for Layout" / "Ready for Weld" gating below: station 5
-  // is the only QA-gated station, and it's gated until whichever stage is
-  // still pending is requested.
-  const requiresInspectionRouting = (piece) => piece.current_station_id === 5
-    && (piece.workflow_status === 'In_Fabrication' || piece.workflow_status === 'Weld_Unlocked');
-
   const startWork = async (pieceOverride, options = {}) => {
     const target = pieceOverride || selectedPiece;
     if (!target || target.workflow_status === 'Inspector_Queue' || target.workflow_status === 'Received') return { ok: false };
@@ -454,33 +497,39 @@ export default function ShopFabrication() {
     return { ok: true, log };
   };
 
+  // Stops one open log (the row's Complete / Pause, or the selected piece's
+  // buttons). Only that log closes — the worker's other open pieces keep
+  // running. The log is charged its share of the worker's time
+  // (allocated_minutes via closeStationLogs); elapsed_minutes stays the raw
+  // wall-clock length.
   const finishWork = async (nextStatus, logOverride, options = {}) => {
     const log = logOverride || activeLog;
     if (!log) return null;
     const target = pieces.find((p) => p.id === log.piece_id) || selectedPiece;
-    const endTime = new Date().toISOString();
-    const elapsed_minutes = Math.max(1, Math.round((new Date(endTime).getTime() - new Date(log.start_time).getTime()) / 60000));
-    const updated = await db.entities.station_logs.update(log.id, {
-      status: nextStatus,
-      end_time: endTime,
-      elapsed_minutes,
-      auto_paused: false,
-    });
+    const [updated] = await closeStationLogs([log], { status: nextStatus, knownLogs: stationLogs });
     setStationLogs((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+    const endTime = updated.end_time;
+    const elapsed_minutes = updated.elapsed_minutes;
+
+    // Someone else may still have this piece open (two people on one piece)
+    // — then the piece itself stays theirs: no whole-piece pause, and
+    // current_worker_id keeps pointing at whoever is still on it.
+    const othersOpen = stationLogs.filter((l) => l.piece_id === log.piece_id && l.status === 'In_Progress' && l.id !== log.id);
 
     // A genuine (whole-piece) pause only applies to the In_Fabrication scan
     // flow this feature targets — Weld_Unlocked/Paint_Unlocked pieces keep
     // the pre-existing per-log-only pause (no workflow_status change), since
     // resuming always lands back on In_Fabrication and those two statuses
-    // represent QA progress that a pause must never roll back. Either way,
-    // nobody has an open session on this piece once its timer closes, so
-    // current_worker_id always clears.
-    const isGenuinePause = nextStatus === 'Paused' && target?.workflow_status === 'In_Fabrication';
+    // represent QA progress that a pause must never roll back.
+    const isGenuinePause = nextStatus === 'Paused' && target?.workflow_status === 'In_Fabrication' && othersOpen.length === 0;
     if (target) {
-      const pieceUpdates = { current_worker_id: null };
+      const pieceUpdates = {};
+      if (othersOpen.length === 0) pieceUpdates.current_worker_id = null;
       if (isGenuinePause) pieceUpdates.workflow_status = 'Paused';
-      const updatedPiece = await db.entities.pieces.update(target.id, pieceUpdates);
-      setPieces((prev) => prev.map((p) => (p.id === updatedPiece.id ? updatedPiece : p)));
+      if (Object.keys(pieceUpdates).length) {
+        const updatedPiece = await db.entities.pieces.update(target.id, pieceUpdates);
+        setPieces((prev) => prev.map((p) => (p.id === updatedPiece.id ? updatedPiece : p)));
+      }
       if (isGenuinePause) {
         await logStatusChange({
           entityType: 'pieces',
@@ -502,16 +551,50 @@ export default function ShopFabrication() {
       }
     }
     if (!options.silent) {
-      toast({ title: isGenuinePause ? 'Piece paused' : nextStatus === 'Paused' ? 'Timer paused' : 'Work completed', description: isGenuinePause ? 'Available for anyone to resume — prior time preserved.' : undefined });
+      toast({
+        title: isGenuinePause ? `${target?.piece_mark || 'Piece'} paused` : nextStatus === 'Paused' ? 'Timer paused' : `${target?.piece_mark || 'Work'} completed`,
+        description: isGenuinePause ? 'Available for anyone to resume — prior time preserved.' : undefined,
+      });
     }
     return updated;
   };
 
+  // The QA call a row offers (the station 5 conditions): Layout while it's
+  // In_Fabrication there, Weld once Layout is approved. null = no call.
+  const callableStage = (piece) => {
+    if (!piece || Number(piece.current_station_id) !== 5) return null;
+    if (piece.workflow_status === 'In_Fabrication') return '1_Layout';
+    if (piece.workflow_status === 'Weld_Unlocked') return '2_Weld';
+    return null;
+  };
+
+  // One notification per inspector (notifyUsersByRole fills user_id per
+  // recipient); a "call all" sends one notice listing every piece.
+  const notifyInspectors = (calledPieces) => {
+    if (!calledPieces.length) return;
+    const lines = calledPieces.map((p) => `${p.piece_mark} — ${STAGE_LABEL[p.inspection_stage] || p.inspection_stage} at ${stationName(p.current_station_id)}`);
+    notifyUsersByRole(INSPECTOR_NOTIFY_ROLES, {
+      title: calledPieces.length === 1 ? `Inspection called: ${lines[0]}` : `${calledPieces.length} pieces called for inspection`,
+      message: `${calledPieces.length === 1 ? '' : `${lines.join('; ')}. `}Called by ${employeeId}.`,
+      type: 'info',
+      link: '/shop-fabrication?tab=inspection',
+      entityType: 'pieces',
+      entityId: calledPieces.length === 1 ? calledPieces[0].id : undefined,
+    }).catch((e) => console.error('Inspector notification failed', e));
+  };
+
+  // Calls the inspector for a piece. The stage asked for is stored on the
+  // piece (inspection_stage) right now — the inspector's approve/reject uses
+  // it, it's never worked out later. The piece's open log stays open: while
+  // it waits it is PARKED (no labor time; see laborAllocation.js) and the
+  // worker's other pieces share the time.
   const requestInspection = async (pieceOverride, options = {}) => {
     const target = pieceOverride || selectedPiece;
-    if (!target) return;
+    if (!target || target.workflow_status === 'Inspector_Queue') return null;
+    const stage = options.stage || callableStage(target) || (target.workflow_status === 'Weld_Unlocked' ? '2_Weld' : '1_Layout');
+    const nowIso = new Date().toISOString();
     const fromStatus = target.workflow_status;
-    const updated = await db.entities.pieces.update(target.id, { workflow_status: 'Inspector_Queue' });
+    const updated = await db.entities.pieces.update(target.id, { workflow_status: 'Inspector_Queue', inspection_stage: stage, inspection_requested_at: nowIso });
     setPieces((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
     await logStatusChange({
       entityType: 'pieces',
@@ -520,6 +603,7 @@ export default function ShopFabrication() {
       fromValue: fromStatus,
       toValue: 'Inspector_Queue',
       changedBy: employeeId,
+      note: `${STAGE_LABEL[stage]} inspection requested`,
     });
     await db.entities.piece_timing_events.create({
       company_id: target.company_id,
@@ -527,71 +611,88 @@ export default function ShopFabrication() {
       station_id: target.current_station_id,
       event_type: 'ready_for_inspection',
       scanned_by: employeeId,
-      scanned_at: new Date().toISOString(),
-      notes: `${pendingStage(target).replace('_', ' ')} inspection requested`,
+      scanned_at: nowIso,
+      notes: `${STAGE_LABEL[stage]} inspection requested`,
     });
-    if (!options.silent) toast({ title: 'Sent to Inspector Queue', description: 'Workspace frozen pending approval.' });
+    if (!options.skipNotify) notifyInspectors([updated]);
+    if (!options.silent) toast({ title: `Inspector called — ${STAGE_LABEL[stage]}`, description: `${target.piece_mark} is waiting for the inspector. Its time is parked until then.` });
+    return updated;
+  };
+
+  const callInspectorForAllReady = async () => {
+    const ready = openRows.filter((r) => !r.paused && callableStage(r.piece));
+    if (!ready.length) return;
+    const called = [];
+    for (const r of ready) {
+      const updated = await requestInspection(r.piece, { silent: true, skipNotify: true });
+      if (updated) called.push(updated);
+    }
+    notifyInspectors(called);
+    toast({ title: `Inspector called for ${called.length} piece${called.length === 1 ? '' : 's'}`, description: called.map((p) => `${p.piece_mark} (${STAGE_LABEL[p.inspection_stage]})`).join(', ') });
+  };
+
+  const openDrawing = (piece) => {
+    if (!piece) return;
+    setSelectedPieceId(piece.id);
+    setDrawingPieceId(piece.id);
   };
 
   const handleScan = async (valueOverride) => {
-    const value = valueOverride ?? scanValue;
+    const value = String(valueOverride ?? scanValue).trim();
+    if (!value) return;
+    if (continuousScan) setScanValue('');
+    const refocus = () => { if (continuousScan) setTimeout(() => scanInputRef.current?.focus(), 0); };
     const { piece: found, ambiguous } = matchPieceByScan(pieces, value);
     if (ambiguous) {
       toast({ title: 'Multiple pieces match that piece mark', description: 'This piece mark exists on more than one project — scan the QR code instead of typing the piece mark.', variant: 'destructive' });
+      refocus();
       return;
     }
     if (!found) {
       toast({ title: 'Piece not found', variant: 'destructive' });
+      refocus();
       return;
     }
     if (voidedPieceIds.has(found.id)) {
       toast({ title: `${found.piece_mark} was voided`, description: 'It was removed from the detailer file and voided. Do not work it — check with the office.', variant: 'destructive' });
+      refocus();
       return;
     }
 
-    const activeLogForPiece = stationLogs.find((entry) => entry.piece_id === found.id && entry.status === 'In_Progress');
-
-    if (activeLogForPiece) {
-      setSelectedPieceId(found.id);
-      if (found.workflow_status === 'In_Fabrication') {
-        // Second scan of an In_Fabrication piece already In_Progress — offer
-        // a real choice instead of auto-completing, so a worker pulled onto
-        // something else can pause without their progress being force-finished.
-        setShowBlueprint(false);
-        setPendingSecondScan({ piece: found, log: activeLogForPiece });
-        return;
-      }
-      // Every other in-progress workflow_status (Weld_Unlocked/Paint_Unlocked)
-      // keeps the original scan-gated behavior: second scan finishes and routes.
-      await finishWork('Complete', activeLogForPiece, { silent: true });
-      if (requiresInspectionRouting(found)) {
-        await requestInspection(found, { silent: true });
-        toast({ title: 'Sent to inspection queue', description: `${found.piece_mark} is queued for ${pendingStage(found).replace('_', ' ')} inspection.` });
-      } else {
-        toast({ title: 'Piece marked complete', description: `${found.piece_mark} work finished.` });
-      }
-      setShowBlueprint(false);
-      return;
-    }
-
-    // First scan (or resuming a Paused piece) — start work immediately; only
-    // select/open the blueprint if that succeeds, so a certification block
-    // never opens the blueprint or starts the timer.
-    const wasPaused = found.workflow_status === 'Paused';
+    // Waiting for QA: select it (the inspector's scan-to-approve gateway).
     if (found.workflow_status === 'Inspector_Queue') {
       setSelectedPieceId(found.id);
-      toast({ title: `${found.piece_mark} is waiting for inspection`, description: `At ${stationName(found.current_station_id)} — it can't be worked until QA signs it off.`, variant: 'destructive' });
+      toast({ title: `${found.piece_mark} is waiting for inspection`, description: `${STAGE_LABEL[found.inspection_stage] || 'QA'} at ${stationName(found.current_station_id)} — it can't be worked until QA signs it off.` });
+      refocus();
       return;
     }
-    // Signed in at another station: scanning it here moves the piece to this
-    // station (the last place it was scanned is where it is).
+
+    // Already in this worker's list: nothing about it (or any other open
+    // piece) changes. Outside continuous scan, offer that row's actions.
+    const mineOpen = stationLogs.find((entry) => entry.piece_id === found.id && entry.status === 'In_Progress' && String(entry.employee_id || '').trim() === employeeKey);
+    if (mineOpen) {
+      setSelectedPieceId(found.id);
+      if (continuousScan) {
+        toast({ title: `${found.piece_mark} is already in your list` });
+        refocus();
+        return;
+      }
+      setPendingSecondScan({ piece: found, log: mineOpen });
+      return;
+    }
+
+    // New for this worker — add it to the list and start its time. Pieces
+    // already open stay open and keep running.
+    const wasPaused = found.workflow_status === 'Paused';
     const targetStationId = tabletStationId || Number(found.current_station_id);
     const moving = targetStationId !== Number(found.current_station_id);
     const warnings = await startWarningsFor(found, targetStationId);
     if (moving && targetStationId === 6 && found.workflow_status !== 'Paint_Unlocked') {
       warnings.push(`${found.piece_mark} hasn't passed weld inspection yet.`);
     }
-    if (!(await askToStart({ title: `Before you start ${found.piece_mark} at ${stationName(targetStationId)}`, warnings }))) return; // one confirm, never a block
+    const othersOnIt = [...new Set(stationLogs.filter((l) => l.piece_id === found.id && l.status === 'In_Progress').map((l) => l.employee_id).filter(Boolean))];
+    if (othersOnIt.length) warnings.push(`${found.piece_mark} is also open for ${othersOnIt.join(', ')}.`);
+    if (!(await askToStart({ title: `Before you start ${found.piece_mark} at ${stationName(targetStationId)}`, warnings }))) { refocus(); return; } // one confirm, never a block
     let working = found;
     if (moving) {
       const expedited = hasActiveOverride(overrides, found.id, 'Expedite_Part');
@@ -599,6 +700,7 @@ export default function ShopFabrication() {
         const clearance = await assertStationCertClearance(employeeId, targetStationId);
         if (!clearance.ok) {
           toast({ title: 'Certification block', description: clearance.message, variant: 'destructive' });
+          refocus();
           return;
         }
       }
@@ -616,49 +718,52 @@ export default function ShopFabrication() {
       }).catch(() => {});
     }
     const result = await startWork(working, { silent: true });
-    if (!result.ok) return;
-    setSelectedPieceId(found.id);
-    setShowBlueprint(true);
+    if (!result.ok) { refocus(); return; }
+    if (!continuousScan) setSelectedPieceId(found.id);
     toast({
-      title: wasPaused ? `Resumed ${found.piece_mark}` : `Loaded ${found.piece_mark}`,
-      description: wasPaused ? `Picked up by ${employeeId}. Prior elapsed time preserved.` : 'Blueprint opened and work started.',
+      title: wasPaused ? `Resumed ${found.piece_mark}` : `Added ${found.piece_mark} to your list`,
+      description: wasPaused ? `Picked up by ${employeeId}. Prior time preserved.` : 'Its time is running. Tap its row to open the drawing.',
     });
+    refocus();
   };
 
-  // Choice presented on a second scan of an active In_Fabrication piece.
+  // Rescan of a piece already in the worker's list (outside continuous scan):
+  // the same choices its row offers. Only that piece is affected.
   const resolvePendingSecondScan = async (choice) => {
     if (!pendingSecondScan) return;
     const { piece, log } = pendingSecondScan;
     setPendingSecondScan(null);
-    if (choice === 'pause') {
-      await finishWork('Paused', log, { silent: true });
-      toast({ title: 'Piece paused', description: `${piece.piece_mark} is now available for anyone to resume — prior time preserved.` });
-      return;
-    }
-    await finishWork('Complete', log, { silent: true });
-    if (requiresInspectionRouting(piece)) {
-      await requestInspection(piece, { silent: true });
-      toast({ title: 'Sent to inspection queue', description: `${piece.piece_mark} is queued for ${pendingStage(piece).replace('_', ' ')} inspection.` });
-    } else {
-      toast({ title: 'Piece marked complete', description: `${piece.piece_mark} work finished.` });
-    }
+    if (choice === 'drawing') { openDrawing(piece); return; }
+    if (choice === 'call') { await requestInspection(piece); return; }
+    if (choice === 'pause') { await finishWork('Paused', log); return; }
+    await finishWork('Complete', log);
   };
 
   const handleCameraScan = (decodedText) => {
+    if (continuousScan) {
+      // Camera stays open; the same tag seen again within a few seconds is
+      // the same scan, not a rescan.
+      const last = lastCameraScanRef.current;
+      if (last.value === decodedText && Date.now() - last.at < 4000) return;
+      lastCameraScanRef.current = { value: decodedText, at: Date.now() };
+      handleScan(decodedText);
+      return;
+    }
     setShowCameraScanner(false);
     setScanValue(decodedText);
     handleScan(decodedText);
   };
 
-  // Recovery path for the shift-end fail-safe banner (auto_paused logs) —
-  // distinct from the genuine workflow_status='Paused' pause/resume above;
-  // this never touched workflow_status and still doesn't.
+  // Recovery path for the shift-end fail-safe (auto_paused logs) — distinct
+  // from the genuine workflow_status='Paused' pause/resume above; this never
+  // touched workflow_status and still doesn't.
   const resumeWork = async (pausedLog) => {
-    if (!selectedPiece) return;
+    const target = (pausedLog && pieces.find((p) => p.id === pausedLog.piece_id)) || selectedPiece;
+    if (!target) return;
     const log = await db.entities.station_logs.create({
-      piece_id: selectedPiece.id,
+      piece_id: target.id,
       employee_id: employeeId,
-      station_id: pausedLog?.station_id ?? selectedPiece.current_station_id,
+      station_id: pausedLog?.station_id ?? target.current_station_id,
       status: 'In_Progress',
       start_time: new Date().toISOString(),
       elapsed_minutes: 0,
@@ -666,26 +771,36 @@ export default function ShopFabrication() {
     });
     setStationLogs((prev) => [log, ...prev]);
     const worker = await findEmployeeByNumber(employeeId);
-    const updatedPiece = await db.entities.pieces.update(selectedPiece.id, { current_worker_id: worker?.id || null });
+    const updatedPiece = await db.entities.pieces.update(target.id, { current_worker_id: worker?.id || null });
     setPieces((prev) => prev.map((p) => (p.id === updatedPiece.id ? updatedPiece : p)));
-    toast({ title: 'Work resumed', description: 'A fresh ledger block was started.' });
+    toast({ title: `Resumed ${target.piece_mark}`, description: 'A fresh ledger block was started.' });
   };
 
-  const submitInspection = async (status) => {
-    if (!selectedPiece) return;
-    if (!stampCredentials.trim()) {
-      toast({ title: 'Digital stamp required', variant: 'destructive' });
-      return;
-    }
-    const stage = pendingStage(selectedPiece);
+  // Records one inspection on one piece, at the stage the worker called for
+  // (pieces.inspection_stage; pieces queued before that field existed fall
+  // back to the old qa_inspections lookup). Used by the scan gateway and by
+  // the Inspection Queue (single and batch) — every piece gets its own
+  // qa_inspections row, status history and timeline event.
+  //   Layout approved → Weld_Unlocked; its log keeps running (rejoins the split).
+  //   Rejected        → back to where it was (In_Fabrication / Weld_Unlocked); rejoins.
+  //   Weld approved   → Paint_Unlocked; every open log on the piece closes
+  //                     Complete right now and current_worker_id clears.
+  const applyInspection = async (piece, status, { stamp, notes = '', batchId, at } = {}) => {
+    const stage = piece.inspection_stage || pendingStage(piece);
+    const nowIso = at || new Date().toISOString();
+    const waitMinutes = piece.inspection_requested_at
+      ? Math.max(0, Math.round((new Date(nowIso).getTime() - new Date(piece.inspection_requested_at).getTime()) / 600) / 100)
+      : undefined;
     const created = await db.entities.qa_inspections.create({
-      piece_id: selectedPiece.id,
+      piece_id: piece.id,
       stage,
       inspector_id: employeeId,
-      digital_stamp_credentials: stampCredentials.trim(),
+      digital_stamp_credentials: stamp,
       status,
-      notes: qaNotes,
-      inspected_at: new Date().toISOString(),
+      notes,
+      inspected_at: nowIso,
+      ...(waitMinutes != null ? { wait_minutes: waitMinutes } : {}),
+      ...(batchId ? { batch_id: batchId } : {}),
     });
     setQaInspections((prev) => [created, ...prev]);
     await logStatusChange({
@@ -695,16 +810,17 @@ export default function ShopFabrication() {
       fromValue: null,
       toValue: status,
       changedBy: employeeId,
-      note: qaNotes,
+      note: notes,
     });
+    // Before any log closes, so the wait (parked time) ends exactly here.
     await db.entities.piece_timing_events.create({
-      company_id: selectedPiece.company_id,
-      piece_id: selectedPiece.id,
-      station_id: selectedPiece.current_station_id,
+      company_id: piece.company_id,
+      piece_id: piece.id,
+      station_id: piece.current_station_id,
       event_type: status === 'Approved' ? 'inspection_pass' : 'inspection_fail',
       scanned_by: employeeId,
-      scanned_at: new Date().toISOString(),
-      notes: qaNotes,
+      scanned_at: nowIso,
+      notes: [`${STAGE_LABEL[stage] || stage} ${status}`, notes].filter(Boolean).join(' — '),
     });
 
     let nextWorkflowStatus;
@@ -713,22 +829,116 @@ export default function ShopFabrication() {
     } else {
       nextWorkflowStatus = status === 'Approved' ? 'Paint_Unlocked' : 'Weld_Unlocked';
     }
-    const fromWorkflowStatus = selectedPiece.workflow_status;
-    const updatedPiece = await db.entities.pieces.update(selectedPiece.id, { workflow_status: nextWorkflowStatus });
+    const pieceUpdates = { workflow_status: nextWorkflowStatus, inspection_stage: null, inspection_requested_at: null };
+    if (stage === '2_Weld' && status === 'Approved') {
+      // Final approval: time stops on this piece for everyone who had it open.
+      const fresh = await db.entities.station_logs.filter({ piece_id: piece.id, status: 'In_Progress' }, '-created_date', 100).catch(() => []);
+      const open = fresh.length ? fresh : stationLogs.filter((l) => l.piece_id === piece.id && l.status === 'In_Progress');
+      if (open.length) {
+        const closed = await closeStationLogs(open, { status: 'Complete', endIso: nowIso, knownLogs: stationLogs });
+        const byId = new Map(closed.map((c) => [c.id, c]));
+        setStationLogs((prev) => prev.map((l) => byId.get(l.id) || l));
+      }
+      pieceUpdates.current_worker_id = null;
+    }
+    const fromWorkflowStatus = piece.workflow_status;
+    const updatedPiece = await db.entities.pieces.update(piece.id, pieceUpdates);
     setPieces((prev) => prev.map((p) => (p.id === updatedPiece.id ? updatedPiece : p)));
     await logStatusChange({
       entityType: 'pieces',
-      entityId: selectedPiece.id,
+      entityId: piece.id,
       fieldName: 'workflow_status',
       fromValue: fromWorkflowStatus,
       toValue: nextWorkflowStatus,
       changedBy: employeeId,
-      note: `${stage.replace('_', ' ')} ${status}`,
+      note: `${stage.replace('_', ' ')} ${status}${batchId ? ' (batch)' : ''}`,
     });
+    return { stage, piece: updatedPiece };
+  };
+
+  // Scan gateway: one piece at a time, as before.
+  const submitInspection = async (status) => {
+    if (!selectedPiece) return;
+    if (!stampCredentials.trim()) {
+      toast({ title: 'Digital stamp required', variant: 'destructive' });
+      return;
+    }
+    const { stage } = await applyInspection(selectedPiece, status, { stamp: stampCredentials.trim(), notes: qaNotes });
     setStampCredentials('');
     setQaNotes('');
     toast({ title: `${stage.replace('_', ' ')} ${status}` });
   };
+
+  // ---- Inspection Queue (batch) ----
+  const userRoles = useMemo(() => [...(currentUser?.roles || []), currentUser?.role].filter(Boolean).map((r) => String(r).toLowerCase()), [currentUser]);
+  const canInspect = userRoles.some((r) => INSPECTOR_ROLES.includes(r));
+  const queuePieces = useMemo(() => livePieces.filter((p) => p.workflow_status === 'Inspector_Queue'), [livePieces]);
+  const projectsById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
+  const queueWorkerById = useMemo(() => {
+    const map = new Map();
+    queuePieces.forEach((p) => {
+      const logs = stationLogs.filter((l) => l.piece_id === p.id);
+      const open = [...new Set(logs.filter((l) => l.status === 'In_Progress').map((l) => l.employee_id).filter(Boolean))];
+      const latest = [...logs].sort((a, b) => new Date(b.start_time) - new Date(a.start_time))[0];
+      map.set(p.id, open.length ? open.join(', ') : latest?.employee_id || '');
+    });
+    return map;
+  }, [queuePieces, stationLogs]);
+  const queueWorkerFor = (p) => queueWorkerById.get(p.id) || '';
+  const queueStageFor = (p) => p.inspection_stage || pendingStage(p);
+
+  const approveFromQueue = async (list, { stamp, notes }) => {
+    if (!canInspect) { toast({ title: 'Only an inspector can approve', variant: 'destructive' }); return; }
+    if (!stamp) { toast({ title: 'Digital stamp required', variant: 'destructive' }); return; }
+    const batchId = list.length > 1 ? `batch-${Date.now().toString(36)}` : undefined;
+    const at = new Date().toISOString(); // one moment for the whole batch
+    let weld = 0; let paint = 0; let skipped = 0;
+    for (const listed of list) {
+      // Re-read: someone else may have just inspected it.
+      const current = await db.entities.pieces.get(listed.id).catch(() => null);
+      if (!current || current.workflow_status !== 'Inspector_Queue') { skipped += 1; continue; }
+      const { stage } = await applyInspection(current, 'Approved', { stamp, notes, batchId, at });
+      if (stage === '2_Weld') paint += 1; else weld += 1;
+    }
+    toast({
+      title: `Approved ${weld + paint} piece${weld + paint === 1 ? '' : 's'}`,
+      description: [weld && `${weld} layout → weld unlocked`, paint && `${paint} weld → ready for paint, time stopped`, skipped && `${skipped} skipped (already inspected)`].filter(Boolean).join(' • '),
+    });
+  };
+
+  const rejectFromQueue = async (piece, { stamp, notes }) => {
+    if (!canInspect) { toast({ title: 'Only an inspector can reject', variant: 'destructive' }); return; }
+    if (!stamp || !notes) { toast({ title: 'Stamp and notes are required to reject', variant: 'destructive' }); return; }
+    const current = await db.entities.pieces.get(piece.id).catch(() => null);
+    if (!current || current.workflow_status !== 'Inspector_Queue') { toast({ title: `${piece.piece_mark} was already inspected` }); return; }
+    const { stage } = await applyInspection(current, 'Failed', { stamp, notes });
+    toast({ title: `${piece.piece_mark} rejected — ${STAGE_LABEL[stage]}`, description: 'Back to the worker; its time runs again.' });
+  };
+
+  // ---- Labor tie-out (report only) ----
+  useEffect(() => {
+    if (activeTab !== 'tieout' || tieOutData) return;
+    Promise.all([
+      db.entities.attendance_punches.list('-punch_time', 20000).catch(() => []),
+      db.entities.employees.list('-created_date', 5000).catch(() => []),
+    ]).then(([punches, employees]) => setTieOutData({ punches, employees }));
+  }, [activeTab, tieOutData]);
+  const tieOutRows = useMemo(() => {
+    if (!tieOutData) return [];
+    // The tablet's typed ID → the HR record attendance is punched against.
+    const byNumber = new Map();
+    tieOutData.employees.forEach((e) => {
+      const n = String(e.employee_number || '').trim();
+      if (n) { byNumber.set(n, e); byNumber.set(`EMP-${n}`, e); }
+    });
+    const nameFor = new Map(tieOutData.employees.map((e) => [e.id, e.full_name]));
+    return workerDayTieOut({
+      stationLogs: [...completedLogs, ...stationLogs].filter((l, i, all) => all.findIndex((x) => x.id === l.id) === i),
+      punches: tieOutData.punches,
+      employeeKeyFor: (log) => byNumber.get(String(log.employee_id || '').trim())?.id || log.employee_id,
+    }).map((r) => ({ ...r, name: nameFor.get(r.employeeKey) || '' }));
+  }, [tieOutData, stationLogs, completedLogs]);
+  const flaggedTieOut = tieOutRows.filter((r) => r.flagged);
 
   const isPlatformOperatorView = isSuperAdmin(currentUser) && !isImpersonating();
   const showModule = moduleAllowed || isPlatformOperatorView;
@@ -804,6 +1014,12 @@ export default function ShopFabrication() {
               </select>
             </label>
           </div>
+          <label className="flex items-center gap-2 text-sm w-fit cursor-pointer -mt-1">
+            <input type="checkbox" className="h-4 w-4 accent-primary" checked={continuousScan} onChange={(e) => { setContinuousScan(e.target.checked); if (e.target.checked) setTimeout(() => scanInputRef.current?.focus(), 0); }} aria-label="Continuous scan" />
+            <Repeat className="w-4 h-4 text-muted-foreground" />
+            <span>Continuous scan</span>
+            <span className="text-xs text-muted-foreground">— scan pieces back to back; each is added to your list and its time starts</span>
+          </label>
           {tabletStationId && (
             <p className="text-xs text-muted-foreground -mt-2">
               Signed in at <span className="font-medium text-foreground">{stationName(tabletStationId)}</span> — scanning a piece moves it here and starts its time.
@@ -816,7 +1032,7 @@ export default function ShopFabrication() {
               </Button>
             )}
             <div className="flex flex-col gap-2 md:flex-row flex-1">
-              <Input value={scanValue} onChange={(e) => setScanValue(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleScan()} placeholder="Scan QR payload or enter piece mark" />
+              <Input ref={scanInputRef} value={scanValue} onChange={(e) => setScanValue(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleScan()} placeholder={continuousScan ? 'Continuous scan — scan the next piece' : 'Scan QR payload or enter piece mark'} aria-label="Scan piece" />
               <Button onClick={() => handleScan()} className="steel-gradient text-white border-0">Scan</Button>
               {!touchPrimary && (
                 <Button variant="outline" className="gap-2" onClick={() => setShowCameraScanner(true)}>
@@ -826,11 +1042,72 @@ export default function ShopFabrication() {
             </div>
           </div>
 
+          {/* The worker's open pieces — one row per piece from their open
+              station_logs. Tap a row for its drawing; the buttons on the
+              right act on that piece only. */}
+          <div className="rounded-xl border border-border" data-open-pieces>
+            <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-border">
+              <span className="text-sm font-medium">My open pieces</span>
+              <span className="text-xs text-muted-foreground">{employeeKey || 'No employee ID'} • {openRows.filter((r) => !r.paused).length} open</span>
+              {openRows.some((r) => !r.paused && callableStage(r.piece)) && (
+                <Button size="sm" variant="outline" className="ml-auto gap-1.5" onClick={callInspectorForAllReady}>
+                  <Bell className="w-4 h-4" />Call Inspector for all ready
+                </Button>
+              )}
+            </div>
+            {openRows.length === 0 ? (
+              <p className="px-3 py-4 text-sm text-muted-foreground">Nothing open. Scan a piece to add it here — you can have several going at once.</p>
+            ) : (
+              <div className="divide-y divide-border">
+                {openRows.map(({ log, piece, paused }) => {
+                  const waiting = piece.workflow_status === 'Inspector_Queue';
+                  const stage = callableStage(piece);
+                  const status = paused ? 'Paused' : waiting ? 'Waiting for inspector' : 'Running';
+                  const tone = paused ? 'bg-blue-500/10 text-blue-700' : waiting ? 'bg-amber-500/10 text-amber-700' : 'bg-green-500/10 text-green-700';
+                  return (
+                    <div key={log.id} data-open-piece={piece.piece_mark} className={`flex flex-wrap items-center gap-2 px-3 py-2 ${piece.id === selectedPieceId ? 'bg-primary/5' : ''}`}>
+                      <button type="button" className="flex-1 min-w-[10rem] text-left flex items-center gap-2" onClick={() => openDrawing(piece)} title="Open drawing">
+                        <FileText className="w-4 h-4 text-muted-foreground flex-shrink-0" />
+                        <span>
+                          <span className="font-semibold">{piece.piece_mark}</span>
+                          <span className="block text-xs text-muted-foreground">
+                            {stationName(piece.current_station_id)} • {paused ? `stopped ${formatDuration(log.end_time)}` : `since ${new Date(log.start_time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}
+                            {waiting && piece.inspection_stage ? ` • ${STAGE_LABEL[piece.inspection_stage]} inspection` : ''}
+                          </span>
+                        </span>
+                      </button>
+                      <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium flex items-center gap-1 ${tone}`}>
+                        {waiting ? <Hourglass className="w-3 h-3" /> : paused ? <PauseCircle className="w-3 h-3" /> : <PlayCircle className="w-3 h-3" />}{status}
+                      </span>
+                      <div className="flex gap-1.5 justify-end">
+                        {paused ? (
+                          <Button size="sm" variant="outline" className="gap-1" onClick={() => resumeWork(log)}><PlayCircle className="w-4 h-4" />Resume</Button>
+                        ) : waiting ? null : stage ? (
+                          <>
+                            <Button size="sm" className="gap-1 bg-amber-600 hover:bg-amber-700 text-white border-0" onClick={() => requestInspection(piece, { stage })}>
+                              <ClipboardCheck className="w-4 h-4" />Call Inspector - {STAGE_LABEL[stage]}
+                            </Button>
+                            <Button size="sm" variant="outline" title="Pause this piece" aria-label={`Pause ${piece.piece_mark}`} onClick={() => finishWork('Paused', log)}><PauseCircle className="w-4 h-4" /></Button>
+                          </>
+                        ) : (
+                          <>
+                            <Button size="sm" variant="outline" className="gap-1" onClick={() => finishWork('Paused', log)}><PauseCircle className="w-4 h-4" />Pause</Button>
+                            <Button size="sm" variant="outline" className="gap-1 text-green-700 border-green-500/30" onClick={() => finishWork('Complete', log)}><CheckCircle2 className="w-4 h-4" />Complete</Button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           {selectedPiece ? (
             <div className="rounded-xl border border-border p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-xs uppercase tracking-wide text-muted-foreground">Active Piece</p>
+                  <p className="text-xs uppercase tracking-wide text-muted-foreground">Selected Piece</p>
                   <p className="text-lg font-semibold">{selectedPiece.piece_mark}</p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -876,7 +1153,7 @@ export default function ShopFabrication() {
                 </div>
               )}
               <div className="flex flex-wrap gap-2">
-                <Button variant="outline" className="gap-2" onClick={() => setShowBlueprint(true)}><ScanLine className="w-4 h-4" />View Blueprint</Button>
+                <Button variant="outline" className="gap-2" onClick={() => openDrawing(selectedPiece)}><ScanLine className="w-4 h-4" />View Blueprint</Button>
                 <Button variant="outline" className="gap-2" disabled={isFrozen || isReceived || !!activeLog} onClick={async () => { if (await confirmStart(selectedPiece, selectedPiece.current_station_id)) startWork(); }}><PlayCircle className="w-4 h-4" />Start Work</Button>
                 <Button variant="outline" className="gap-2" disabled={!activeLog} onClick={() => finishWork('Complete')}><CheckCircle2 className="w-4 h-4" />Complete</Button>
                 <Button variant="outline" className="gap-2" disabled={!activeLog} onClick={() => finishWork('Paused')}><PauseCircle className="w-4 h-4" />Pause / End Shift</Button>
@@ -890,10 +1167,10 @@ export default function ShopFabrication() {
                   <span className="text-xs text-muted-foreground self-center">Done here — the next station scans it to pick it up.</span>
                 )}
                 {selectedPiece.current_station_id === 5 && selectedPiece.workflow_status === 'In_Fabrication' && (
-                  <Button variant="outline" className="gap-2" onClick={() => requestInspection()}><ClipboardCheck className="w-4 h-4" />Ready for Layout</Button>
+                  <Button variant="outline" className="gap-2" onClick={() => requestInspection(selectedPiece, { stage: '1_Layout' })}><ClipboardCheck className="w-4 h-4" />Call Inspector - Layout</Button>
                 )}
                 {selectedPiece.current_station_id === 5 && selectedPiece.workflow_status === 'Weld_Unlocked' && (
-                  <Button variant="outline" className="gap-2" onClick={() => requestInspection()}><ClipboardCheck className="w-4 h-4" />Ready for Weld</Button>
+                  <Button variant="outline" className="gap-2" onClick={() => requestInspection(selectedPiece, { stage: '2_Weld' })}><ClipboardCheck className="w-4 h-4" />Call Inspector - Weld</Button>
                 )}
                 {selectedPiece.workflow_status === 'Paint_Unlocked' && selectedPiece.current_station_id !== 6 && (
                   <span className="text-xs text-green-700 self-center">Weld QA passed — ready for {stationName(6)} (scan it there).</span>
@@ -916,7 +1193,7 @@ export default function ShopFabrication() {
           {selectedPiece && isFrozen ? (
             <div className="space-y-3">
               <p className="text-sm text-muted-foreground">
-                <span className="font-medium text-foreground">{selectedPiece.piece_mark}</span> is queued for <span className="font-medium text-foreground">{pendingStage(selectedPiece).replace('_', ' ')}</span> inspection.
+                <span className="font-medium text-foreground">{selectedPiece.piece_mark}</span> is queued for <span className="font-medium text-foreground">{STAGE_LABEL[selectedPiece.inspection_stage || pendingStage(selectedPiece)]}</span> inspection.
               </p>
               <div>
                 <Label className="text-xs">Digital Stamp Credentials</Label>
@@ -935,7 +1212,7 @@ export default function ShopFabrication() {
               </div>
             </div>
           ) : (
-            <p className="text-sm text-muted-foreground">Select a piece queued for inspection to review it here. Fabricator clicks "Ready for Layout"/"Ready for Weld" to freeze the workspace and send it to this queue.</p>
+            <p className="text-sm text-muted-foreground">Select a piece queued for inspection to review it here. The worker's "Call Inspector" button sends it here; the Inspection Queue tab below lists every piece waiting.</p>
           )}
           <div className="pt-2 border-t border-border">
             <Label>Employee ID</Label>
@@ -948,8 +1225,10 @@ export default function ShopFabrication() {
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList className="mb-3">
           <TabsTrigger value="logs">Work Logs</TabsTrigger>
-          <TabsTrigger value="qa">QA Queue</TabsTrigger>
+          <TabsTrigger value="inspection">Inspection Queue{queuePieces.length ? ` (${queuePieces.length})` : ''}</TabsTrigger>
+          <TabsTrigger value="qa">QA History</TabsTrigger>
           <TabsTrigger value="pieces">Pieces</TabsTrigger>
+          <TabsTrigger value="tieout">Labor Tie-out{flaggedTieOut.length ? ` (${flaggedTieOut.length})` : ''}</TabsTrigger>
         </TabsList>
         <TabsContent value="logs" className="space-y-3">
           {logsAutoPausedOnly && (
@@ -966,9 +1245,46 @@ export default function ShopFabrication() {
                 <span className="font-medium">{stationName(entry.station_id)}</span>
                 <span className="text-muted-foreground">{entry.status}{entry.auto_paused ? ' (shift-end fail-safe)' : ''}</span>
               </div>
-              <p className="mt-1 text-muted-foreground">Employee {entry.employee_id} • {entry.elapsed_minutes || 0} min</p>
+              <p className="mt-1 text-muted-foreground">Employee {entry.employee_id} • {Math.round(laborMinutes(entry))} min{entry.allocated_minutes != null && Math.round(laborMinutes(entry)) !== (entry.elapsed_minutes || 0) ? ` labor (${entry.elapsed_minutes || 0} min on the clock)` : ''}</p>
             </div>
           ))}
+        </TabsContent>
+        <TabsContent value="inspection">
+          <InspectionQueuePanel
+            pieces={queuePieces}
+            workerFor={queueWorkerFor}
+            projectsById={projectsById}
+            stageFor={queueStageFor}
+            canInspect={canInspect}
+            onApprove={approveFromQueue}
+            onReject={rejectFromQueue}
+            onSelect={(p) => setSelectedPieceId(p.id)}
+          />
+        </TabsContent>
+        <TabsContent value="tieout" className="space-y-3">
+          <p className="text-xs text-muted-foreground">
+            Report only — per worker per day, the labor minutes on their station logs (each piece's share of their time) against their attendance punches. A flagged row means more labor was logged than they were clocked in for.
+          </p>
+          {!tieOutData ? (
+            <p className="text-sm text-muted-foreground p-4">Loading…</p>
+          ) : tieOutRows.length === 0 ? (
+            <p className="text-sm text-muted-foreground p-4">No closed station logs to tie out yet.</p>
+          ) : (
+            <div className="rounded-lg border border-border divide-y divide-border text-sm" data-tieout>
+              <div className="grid grid-cols-[1fr_6rem_6rem_6rem_6rem] gap-2 px-3 py-2 text-xs text-muted-foreground">
+                <span>Worker</span><span>Day</span><span className="text-right">Labor</span><span className="text-right">Attendance</span><span className="text-right">Over</span>
+              </div>
+              {tieOutRows.slice(0, 200).map((r) => (
+                <div key={`${r.employeeKey}|${r.day}`} className={`grid grid-cols-[1fr_6rem_6rem_6rem_6rem] gap-2 px-3 py-2 ${r.flagged ? 'bg-red-500/5' : ''}`}>
+                  <span className="truncate">{r.name ? `${r.name} (${r.employeeId})` : r.employeeId}{r.flagged && <AlertTriangle className="inline w-3.5 h-3.5 ml-1.5 text-red-600" />}</span>
+                  <span className="tabular-nums">{r.day}</span>
+                  <span className="text-right tabular-nums">{(r.laborMinutes / 60).toFixed(2)} h</span>
+                  <span className="text-right tabular-nums">{r.attendanceMinutes == null ? 'no punches' : `${(r.attendanceMinutes / 60).toFixed(2)} h`}</span>
+                  <span className={`text-right tabular-nums ${r.flagged ? 'text-red-600 font-medium' : 'text-muted-foreground'}`}>{r.flagged ? `${(r.overMinutes / 60).toFixed(2)} h` : '—'}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </TabsContent>
         <TabsContent value="qa" className="space-y-3">
           {qaInspections.length === 0 ? (
@@ -976,7 +1292,7 @@ export default function ShopFabrication() {
           ) : qaInspections.map((inspection) => (
             <div key={inspection.id} className="rounded-lg border border-border p-3 text-sm">
               <div className="flex items-center justify-between">
-                <p className="font-medium">{inspection.stage.replace('_', ' ')} • {inspection.status}</p>
+                <p className="font-medium">{inspection.stage.replace('_', ' ')} • {inspection.status}{inspection.wait_minutes != null ? ` • waited ${Math.round(inspection.wait_minutes)} min` : ''}{inspection.batch_id ? ' • batch' : ''}</p>
                 <span className="text-xs text-muted-foreground font-mono">{inspection.digital_stamp_credentials}</span>
               </div>
               <p className="text-muted-foreground">{inspection.notes}</p>
@@ -1027,21 +1343,22 @@ export default function ShopFabrication() {
         </TabsContent>
       </Tabs>
 
-      {showBlueprint && selectedPiece && (
-        <div className="fixed inset-0 z-[100] bg-background flex flex-col">
+      {drawingPiece && (
+        <div className="fixed inset-0 z-[100] bg-background flex flex-col" data-drawing-overlay>
           <div className="flex items-center justify-between p-4 border-b border-border flex-shrink-0">
             <div>
-              <h3 className="font-semibold">{selectedPiece.piece_mark} — Blueprint</h3>
-              <p className="text-xs text-muted-foreground">{[selectedPieceMark?.serial_number, selectedPieceMark?.drawing_number].filter(Boolean).join(' • ') || 'Drawing attached to this piece'}</p>
+              <h3 className="font-semibold">{drawingPiece.piece_mark} — Drawing</h3>
+              <p className="text-xs text-muted-foreground">{[pieceMarkFor(drawingPiece)?.serial_number, pieceMarkFor(drawingPiece)?.drawing_number].filter(Boolean).join(' • ') || 'Drawing attached to this piece'} • closing this doesn't touch the timer</p>
             </div>
-            <Button size="lg" onClick={() => setShowBlueprint(false)} className="bg-red-600 hover:bg-red-700 text-white border-0 font-bold shadow-lg">
-              <X className="w-5 h-5 mr-2" />Close Blueprint
+            {/* Display only: closing never finishes, pauses or changes a timer. */}
+            <Button size="lg" onClick={() => setDrawingPieceId(null)} className="bg-red-600 hover:bg-red-700 text-white border-0 font-bold shadow-lg">
+              <X className="w-5 h-5 mr-2" />Close Drawing
             </Button>
           </div>
           <div className="flex-1 min-h-0 bg-muted/30">
-            {/* The PDF dropped on the piece in Project → Pieces (it used to
-                read only blueprint_file_uri, which real pieces never have). */}
-            <ShopPieceBlueprint pieceMark={selectedPieceMark} fallbackUri={selectedPiece.blueprint_file_uri} />
+            {/* The PDF dropped on the piece in Project → Pieces; it reopens at
+                the zoom/pan it was left at (ShopPieceBlueprint). */}
+            <ShopPieceBlueprint key={drawingPiece.id} pieceMark={pieceMarkFor(drawingPiece)} fallbackUri={drawingPiece.blueprint_file_uri} />
           </div>
         </div>
       )}
@@ -1062,22 +1379,33 @@ export default function ShopFabrication() {
 
       <Dialog open={!!pendingSecondScan} onOpenChange={(open) => !open && setPendingSecondScan(null)}>
         <DialogContent>
-          {pendingSecondScan && (
-            <>
-              <DialogHeader><DialogTitle>{pendingSecondScan.piece.piece_mark} is already in progress</DialogTitle></DialogHeader>
-              <p className="text-sm text-muted-foreground">
-                Finish the work, or pause it — pausing stops the timer, keeps every minute already logged, and frees the piece up for anyone to resume later.
-              </p>
-              <DialogFooter className="flex-col sm:flex-row gap-2">
-                <Button variant="outline" className="gap-2 flex-1 text-blue-700 border-blue-500/30 hover:bg-blue-500/10" onClick={() => resolvePendingSecondScan('pause')}>
-                  <PauseCircle className="w-4 h-4" />Pause
-                </Button>
-                <Button className="gap-2 flex-1 bg-green-600 hover:bg-green-700 text-white border-0" onClick={() => resolvePendingSecondScan('finish')}>
-                  <CheckCircle2 className="w-4 h-4" />Finish
-                </Button>
-              </DialogFooter>
-            </>
-          )}
+          {pendingSecondScan && (() => {
+            const { piece } = pendingSecondScan;
+            const stage = callableStage(piece);
+            return (
+              <>
+                <DialogHeader><DialogTitle>{piece.piece_mark} is already in your list</DialogTitle></DialogHeader>
+                <p className="text-sm text-muted-foreground">
+                  Nothing else changes — your other open pieces keep running. Pick what to do with this one, or just close this.
+                </p>
+                <DialogFooter className="flex-col sm:flex-row gap-2">
+                  <Button variant="outline" className="gap-2 flex-1" onClick={() => resolvePendingSecondScan('drawing')}><FileText className="w-4 h-4" />Drawing</Button>
+                  {stage ? (
+                    <Button className="gap-2 flex-1 bg-amber-600 hover:bg-amber-700 text-white border-0" onClick={() => resolvePendingSecondScan('call')}>
+                      <ClipboardCheck className="w-4 h-4" />Call Inspector - {STAGE_LABEL[stage]}
+                    </Button>
+                  ) : (
+                    <Button className="gap-2 flex-1 bg-green-600 hover:bg-green-700 text-white border-0" onClick={() => resolvePendingSecondScan('finish')}>
+                      <CheckCircle2 className="w-4 h-4" />Complete
+                    </Button>
+                  )}
+                  <Button variant="outline" className="gap-2 flex-1 text-blue-700 border-blue-500/30 hover:bg-blue-500/10" onClick={() => resolvePendingSecondScan('pause')}>
+                    <PauseCircle className="w-4 h-4" />Pause
+                  </Button>
+                </DialogFooter>
+              </>
+            );
+          })()}
         </DialogContent>
       </Dialog>
 

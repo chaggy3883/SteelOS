@@ -1,5 +1,6 @@
 import { getActiveStations, stationName } from '@/lib/shopStations';
 import { isVoidedPieceMark } from '@/lib/detailerImportRemovals';
+import { laborMinutes } from '@/lib/laborAllocation';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEK_MS = 7 * DAY_MS;
@@ -136,7 +137,7 @@ export function getStationDwellVariance(stationLogs, pieces, pieceProductionLogs
     const stationId = Number(log.station_id);
     if (!byStation[stationId]) byStation[stationId] = { actualMinutesSum: 0, actualCount: 0, pieceMarks: new Set() };
     const bucket = byStation[stationId];
-    bucket.actualMinutesSum += log.elapsed_minutes || 0;
+    bucket.actualMinutesSum += laborMinutes(log); // allocated share when several pieces were open at once
     bucket.actualCount += 1;
     const piece = pieces.find((p) => p.id === log.piece_id);
     if (piece?.piece_mark) bucket.pieceMarks.add(`${piece.project_id || ''}::${piece.piece_mark.trim().toLowerCase()}`);
@@ -247,7 +248,7 @@ export function getEmployeeScorecards(stationLogs, qaInspections) {
       byEmployee[log.employee_id] = { employee_id: log.employee_id, totalActiveMinutes: 0, piecesWorked: new Set(), completedPieces: new Set() };
     }
     const entry = byEmployee[log.employee_id];
-    entry.totalActiveMinutes += log.elapsed_minutes || 0;
+    entry.totalActiveMinutes += laborMinutes(log);
     if (Number(log.station_id) === 5) entry.piecesWorked.add(log.piece_id);
     if (log.status === 'Complete') entry.completedPieces.add(log.piece_id);
   });

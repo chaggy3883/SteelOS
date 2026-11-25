@@ -11,7 +11,9 @@ import BlueprintCanvas from '@/components/estimating/BlueprintCanvas';
 // page number, zoom and fit, plus keys (PageUp/PageDown, ←/→, Home/End).
 // Pages are stacked (continuous): drag up/down past the edge of a page and
 // the next one comes into view.
-export default function PagedPdfViewer({ source, className = '' }) {
+// initialView / onViewChange: reopen at a remembered page, zoom and pan
+// (BlueprintCanvas's { page, scale, pan }) instead of fitting the page.
+export default function PagedPdfViewer({ source, className = '', initialView = null, onViewChange }) {
   const canvasRef = useRef(null);
   const [{ pageNum, numPages }, setPageInfo] = useState({ pageNum: 1, numPages: 0 });
   const [typed, setTyped] = useState('1');
@@ -25,9 +27,11 @@ export default function PagedPdfViewer({ source, className = '' }) {
   // still be settling its size when the page first draws).
   const fittedRef = useRef(false);
   useEffect(() => { fittedRef.current = false; }, [source]);
+  const hasInitialViewRef = useRef(!!initialView);
   const onPageSizeChange = useCallback(() => {
     if (fittedRef.current) return;
     fittedRef.current = true;
+    if (hasInitialViewRef.current) return; // reopening where the user left it
     // After this render (the canvas applies the new page size first).
     setTimeout(() => canvasRef.current?.fitPage(), 50);
     setTimeout(() => canvasRef.current?.fitPage(), 400);
@@ -86,7 +90,7 @@ export default function PagedPdfViewer({ source, className = '' }) {
         <Button size="sm" variant="ghost" className={iconBtn} title="Fit width" onClick={() => canvasRef.current?.fitWidth()}><MoveHorizontal className="w-4 h-4" /></Button>
       </div>
       <div className="flex-1 min-h-0">
-        <BlueprintCanvas ref={canvasRef} source={source} fillHeight continuous onPageChange={onPageChange} onPageSizeChange={onPageSizeChange} />
+        <BlueprintCanvas ref={canvasRef} source={source} fillHeight continuous onPageChange={onPageChange} onPageSizeChange={onPageSizeChange} initialView={initialView} onViewChange={onViewChange} />
       </div>
     </div>
   );

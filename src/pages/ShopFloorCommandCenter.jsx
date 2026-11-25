@@ -25,6 +25,8 @@ import { getEffectiveCompany, isSuperAdmin, isImpersonating } from '@/lib/tenant
 import { hasModule } from '@/lib/moduleEntitlement';
 import ModuleLocked from '@/components/shared/ModuleLocked';
 import { syncShopPieces } from '@/lib/shopPieceSync';
+import { laborMinutes } from '@/lib/laborAllocation';
+import { closeStationLogs } from '@/lib/shopLaborClose';
 
 const REFRESH_INTERVAL_MS = 45000;
 
@@ -140,9 +142,9 @@ export default function ShopFloorCommandCenter() {
   // separate from pieces actively running or truly finished.
   const pausedPieces = useMemo(() => pieces.filter((p) => p.workflow_status === 'Paused'), [pieces]);
   const pausedRef = useRef(null);
-  const pieceElapsedMinutes = (pieceId) => stationLogs
+  const pieceElapsedMinutes = (pieceId) => Math.round(stationLogs
     .filter((entry) => entry.piece_id === pieceId)
-    .reduce((sum, entry) => sum + (entry.elapsed_minutes || 0), 0);
+    .reduce((sum, entry) => sum + laborMinutes(entry), 0));
 
   const recentCompletions = useMemo(() => {
     return stationLogs
@@ -206,8 +208,10 @@ export default function ShopFloorCommandCenter() {
       });
       toast({ title: `Clock started — ${piece.piece_mark} at ${stationName(stationId)}` });
     } else {
-      const elapsedMinutes = Math.max(1, Math.round((new Date(nowIso).getTime() - new Date(openHere.start_time).getTime()) / 60000));
-      await db.entities.station_logs.update(openHere.id, { status: 'Complete', end_time: nowIso, elapsed_minutes: elapsedMinutes, auto_paused: false });
+      // Labor share (allocated_minutes) when the worker had other pieces open
+      // at the same time — efficiency is measured on that, not wall clock.
+      const [closed] = await closeStationLogs([openHere], { status: 'Complete', endIso: nowIso, knownLogs: stationLogs });
+      const elapsedMinutes = Math.max(1, Math.round(laborMinutes(closed)));
       // Target minutes were captured on the start/resume event that opened
       // this session — read it back via the explicit station_log_id FK
       // rather than re-deriving it from timestamps or free-text piece_mark.
@@ -232,8 +236,8 @@ export default function ShopFloorCommandCenter() {
 
   const handleHoldLog = async (log) => {
     const nowIso = new Date().toISOString();
-    const elapsedMinutes = Math.max(1, Math.round((new Date(nowIso).getTime() - new Date(log.start_time).getTime()) / 60000));
-    await db.entities.station_logs.update(log.id, { status: 'Paused', end_time: nowIso, elapsed_minutes: elapsedMinutes, auto_paused: false });
+    const [closed] = await closeStationLogs([log], { status: 'Paused', endIso: nowIso, knownLogs: stationLogs });
+    const elapsedMinutes = Math.max(1, Math.round(laborMinutes(closed)));
     const piece = pieceById(log.piece_id);
     await db.entities.piece_timing_events.create({
       company_id: piece?.company_id, piece_id: log.piece_id, station_id: log.station_id, station_log_id: log.id,
@@ -443,7 +447,7 @@ export default function ShopFloorCommandCenter() {
                   >
                     <span className="font-medium">{piece?.piece_mark || log.piece_id}</span>
                     <span className="text-neutral-400">{stationName(log.station_id)}</span>
-                    <span className="font-mono text-neutral-300">{log.elapsed_minutes || 0}m</span>
+                    <span className="font-mono text-neutral-300">{Math.round(laborMinutes(log))}m</span>
                   </button>
                 );
               })}

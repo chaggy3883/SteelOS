@@ -26,6 +26,7 @@ import { getEffectiveCompany, isSuperAdmin, isImpersonating } from '@/lib/tenant
 import { hasModule } from '@/lib/moduleEntitlement';
 import ModuleLocked from '@/components/shared/ModuleLocked';
 import { syncShopPieces } from '@/lib/shopPieceSync';
+import { laborMinutes } from '@/lib/laborAllocation';
 
 const emptyOverrideForm = () => ({ piece_id: '', override_type: 'Expedite_Part', authorized_by_mgr_id: '' });
 
@@ -408,7 +409,7 @@ export default function ShopOperations() {
                       `${employeeName(sc.employee_id)} — Station Log`,
                       stationLogs
                         .filter((log) => log.employee_id === sc.employee_id)
-                        .map((log) => ({ label: `${stationName(log.station_id)} — ${log.status}`, sublabel: `${log.elapsed_minutes || 0}m • piece ${log.piece_id}` }))
+                        .map((log) => ({ label: `${stationName(log.station_id)} — ${log.status}`, sublabel: `${Math.round(laborMinutes(log))}m • piece ${log.piece_id}` }))
                     )}
                     className="border-b border-border/50 hover:bg-muted/50 cursor-pointer"
                   >

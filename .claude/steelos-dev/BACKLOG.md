@@ -5,6 +5,26 @@ update it the same way you'd tell Claude "add to the list": move items
 between sections as they're started/finished, and add new ones under the
 right heading. Ask which section if it's ambiguous.
 
+## Also Closed (2026-11-25) — Multi-piece shop workflow, inspector batch approval, no double-counted time
+- Shop Fabrication: "My open pieces" list built from the worker's open station_logs (survives refresh); scanning
+  adds a row and starts its time, never closes/pauses/switches the others; Continuous scan mode (camera stays
+  open). Row tap = drawing (display only; zoom/pan remembered per drawing). Station 5 rows: Call Inspector -
+  Layout / - Weld (+ pause); other stations: Pause / Complete; Inspector_Queue rows: "Waiting for inspector".
+  "Call Inspector for all ready". pieces.inspection_stage + inspection_requested_at set at request time;
+  inspectors notified via notifyUsersByRole. Shift-end fail-safe closes all of a worker's open logs.
+- Time: station_logs.allocated_minutes (src/lib/laborAllocation.js, closeStationLogs in shopLaborClose.js):
+  1/k split across a worker's open, non-parked pieces; Inspector_Queue = parked (no labor). elapsed_minutes stays
+  raw. Weld approval closes every open log on the piece. Consumers read laborMinutes() (allocated else elapsed):
+  shopOpsMetrics dwell variance + scorecards, kpiMetrics avg/utilization, Command Center, RouteProgress,
+  ShopOperations, PieceTimeline. Labor Tie-out tab flags worker-days where labor > attendance punches.
+  `node scripts/verify-labor-allocation.mjs` checks the A–E scenarios.
+- Inspection Queue tab: per-row Approve/Reject (reject needs notes), checkboxes, Approve Selected / Approve All
+  (scoped to the worker/project filter, confirm lists marks), stamp typed once; each piece its own qa record
+  (wait_minutes, batch_id), history and timeline event at its own stage. Roles: inspector, quality_manager,
+  admin, super_admin.
+- Built-in "inspector" role now includes /shop-fabrication (rbacConfig.jsx) so inspectors reach the queue.
+  Open: no seeded inspector user, so notifications have no demo recipients.
+
 ## Also Closed (2026-11-11) — Project Files: standard job folders + add folders
 - Project "Documents" tab → "Files", a dropdown of the project's folders (+ All files, Add folder…). 18 standard
   job folders (BASE_PROJECT_FOLDERS in src/lib/projectFolders.js — Billings … Submittals, the user's H: drive

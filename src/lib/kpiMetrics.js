@@ -7,6 +7,7 @@
 // `stub: true` and always compute to 0, with `definition` explaining why, so
 // the UI can be honest about it instead of fabricating numbers.
 import { computeLevelStatus } from '@/lib/serviceScheduleEngine';
+import { laborMinutes } from '@/lib/laborAllocation';
 
 export const AREAS = [
   { value: 'safety', label: 'Safety' },
@@ -321,14 +322,14 @@ export const METRICS = [
   },
   {
     key: 'station_dwell_time', area: 'production', label: 'Station Dwell Time', unit: 'minutes', shape: 'timeseries', pieAgg: 'avg',
-    definition: 'Average station_logs.elapsed_minutes across all stations for completed logs, by end_time.',
-    compute: ({ data, buckets }) => avgBy(data.station_logs, (r) => r.end_time, (r) => r.elapsed_minutes, buckets, (r) => r.status === 'Complete' && !!r.end_time),
+    definition: 'Average station_logs labor minutes (allocated_minutes — each piece share of the worker time when several were open — else elapsed_minutes) across all stations for completed logs, by end_time.',
+    compute: ({ data, buckets }) => avgBy(data.station_logs, (r) => r.end_time, (r) => laborMinutes(r), buckets, (r) => r.status === 'Complete' && !!r.end_time),
   },
   {
     key: 'station_utilization_pct', area: 'production', label: 'Station Utilization %', unit: 'percent', shape: 'timeseries', pieAgg: 'avg',
     definition: 'Total completed station_logs hours ÷ total attendance_punches labor hours in the same period, as a proxy for productive-time utilization (SteelOS has no separate "available hours" schedule to divide by).',
     compute: ({ data, buckets }) => {
-      const stationHours = sumBy(data.station_logs, (r) => r.end_time, (r) => (r.elapsed_minutes || 0) / 60, buckets, (r) => r.status === 'Complete');
+      const stationHours = sumBy(data.station_logs, (r) => r.end_time, (r) => laborMinutes(r) / 60, buckets, (r) => r.status === 'Complete');
       const laborHours = sumBy(data.attendance_punches, (r) => r.punch_time, (r) => ((r.total_regular_minutes || 0) + (r.total_overtime_minutes || 0)) / 60, buckets);
       return buckets.map((b, i) => ({ key: b.key, label: b.label, value: laborHours[i].value > 0 ? (stationHours[i].value / laborHours[i].value) * 100 : 0 }));
     },

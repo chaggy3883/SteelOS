@@ -36,6 +36,10 @@
       "type": "number",
       "default": 0
     },
+    "allocated_minutes": {
+      "type": ["number", "null"],
+      "description": "Labor minutes this log is charged, set when it closes (src/lib/laborAllocation.js): the worker's timeline is swept and in any stretch where they had k open, non-parked pieces each gets 1/k. A piece waiting in the Inspector Queue (ready_for_inspection → inspection_pass/fail) is parked and gets nothing. elapsed_minutes stays the raw wall-clock length for audit. Hours/KPIs read allocated_minutes when present, else elapsed_minutes (laborMinutes())."
+    },
     "auto_paused": {
       "type": "boolean",
       "default": false

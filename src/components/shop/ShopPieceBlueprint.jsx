@@ -3,6 +3,10 @@ import { Loader2 } from 'lucide-react';
 import PagedPdfViewer from '@/components/documents/PagedPdfViewer';
 import { getPieceDrawings } from '@/lib/pieceMarkDocumentStore';
 
+// Where each drawing was left (page, zoom, pan), per drawing, for this tab —
+// closing a piece's drawing and opening it again picks up the same spot.
+const savedViews = new Map();
+
 // The drawing for a shop-floor piece: the PDF(s) attached to its office
 // piece (Project → Pieces drag-and-drop, stored in IndexedDB by
 // pieceMarkDocumentStore). Newest drawing first; a picker appears when a
@@ -72,7 +76,14 @@ export default function ShopPieceBlueprint({ pieceMark, fallbackUri }) {
         </div>
       )}
       <div className="flex-1 min-h-0">
-        {url ? <PagedPdfViewer source={url} /> : null}
+        {url ? (
+          <PagedPdfViewer
+            key={selectedId}
+            source={url}
+            initialView={savedViews.get(selectedId) || null}
+            onViewChange={(v) => { if (selectedId && v?.scale > 0) savedViews.set(selectedId, { page: v.page, scale: v.scale, pan: v.pan }); }}
+          />
+        ) : null}
       </div>
     </div>
   );

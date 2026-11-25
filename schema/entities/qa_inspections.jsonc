@@ -28,6 +28,14 @@
         "Failed"
       ]
     },
+    "wait_minutes": {
+      "type": "number",
+      "description": "Minutes the piece waited in the Inspector Queue for this inspection (called → recorded). The piece's own labor time stops (parks) for this wait — see station_logs.allocated_minutes."
+    },
+    "batch_id": {
+      "type": "string",
+      "description": "Set when the inspection was recorded through Approve Selected / Approve All (one id per batch). Each piece still gets its own record."
+    },
     "notes": {
       "type": "string"
     },
