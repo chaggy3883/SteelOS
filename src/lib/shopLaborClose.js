@@ -4,7 +4,7 @@
 // charges a piece only its share of the worker's time. See
 // src/lib/laborAllocation.js for the math.
 import { db } from '@/api/apiClient';
-import { allocateLogMinutes, parkedIntervalsFromEvents } from '@/lib/laborAllocation';
+import { allocateLogMinutes, parkedIntervalsFromEvents, offClockIntervalsFromPunches } from '@/lib/laborAllocation';
 
 const ms = (iso) => new Date(iso).getTime();
 
@@ -44,11 +44,30 @@ export async function closeStationLogs(logs, { status, endIso, endTimes, autoPau
   const eventLists = await Promise.all(pieceIds.map((id) => db.entities.piece_timing_events.filter({ piece_id: id }, 'scanned_at', 2000).catch(() => [])));
   const parked = parkedIntervalsFromEvents(eventLists.flat());
 
+  // Each worker's lunches, breaks and clocked-out time from the time clock
+  // (the tablet's typed ID is the employee number, sometimes "EMP-n").
+  const offClockByWorker = new Map();
+  const typedIds = workers.filter(Boolean);
+  if (typedIds.length) {
+    const employees = await db.entities.employees.list('-created_date', 5000).catch(() => []);
+    const byNumber = new Map();
+    employees.forEach((e) => {
+      const n = String(e.employee_number || '').trim();
+      if (n) { byNumber.set(n, e); byNumber.set(`EMP-${n}`, e); }
+    });
+    await Promise.all(typedIds.map(async (typed) => {
+      const employee = byNumber.get(String(typed).trim());
+      if (!employee) return;
+      const punches = await db.entities.attendance_punches.filter({ employee_id: employee.id }, '-punch_time', 2000).catch(() => []);
+      offClockByWorker.set(typed, offClockIntervalsFromPunches(punches));
+    }));
+  }
+
   const updates = closing.map((log) => {
     const end = endFor(log);
     const raw = Math.round((ms(end) - ms(log.start_time)) / 60000);
     const elapsed_minutes = Math.max(elapsedFloor, Number.isFinite(raw) ? raw : 0);
-    const allocated_minutes = allocateLogMinutes(log, workerLogs.get(log.employee_id || '') || [log], parked, end, endOverrides);
+    const allocated_minutes = allocateLogMinutes(log, workerLogs.get(log.employee_id || '') || [log], parked, end, endOverrides, offClockByWorker.get(log.employee_id || '') || []);
     return { log, data: { status, end_time: end, elapsed_minutes, allocated_minutes, auto_paused: !!autoPaused } };
   });
   // One at a time — the local data layer writes the whole table per update.

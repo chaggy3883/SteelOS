@@ -48,6 +48,8 @@ export const NAV_GROUPS = [
       { icon: ShieldCheck, label: 'Admin Panel', path: '/admin' },
       { icon: Users, label: 'Users', path: '/users' },
       { icon: UserCog, label: 'Human Resources', path: '/human-resources' },
+      // Admin, Shop Manager and HR Admin (WorkSchedulesAdmin's own guard).
+      { icon: CalendarClock, label: 'Work Schedules', path: '/admin/work-schedules' },
       { icon: KeyRound, label: 'Employee Center', path: '/employee-center' },
       { icon: Settings, label: 'Settings', path: '/settings' },
       { icon: ShieldAlert, label: 'Super Admin', path: '/super-admin/dashboard', superAdminOnly: true },

@@ -40,6 +40,10 @@
       "default": 0,
       "description": "Computed from clock_in/clock_out (see computeTimeEntryHours in payrollEngine.js) — stored rather than derived on every read so a later clock_in/clock_out edit can't silently redate hours already rolled into an approved Timecard."
     },
+    "lunch_deducted_minutes": {
+      "type": ["number", "null"],
+      "description": "Scheduled lunch minutes already taken out of hours, because the employee's WorkSchedule has auto_deduct_lunch on and this entry covered the whole scheduled lunch (scheduledLunchDeduction in src/lib/workSchedules.js)."
+    },
     "entry_type": {
       "type": "string",
       "enum": ["regular", "pto", "holiday"],

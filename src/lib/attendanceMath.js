@@ -1,3 +1,5 @@
+import { unpunchedLunchDeduction } from './workSchedules.js';
+
 const REGULAR_DAILY_CAP_MINUTES = 8 * 60;
 const REGULAR_WEEKLY_CAP_MINUTES = 40 * 60;
 
@@ -80,10 +82,13 @@ export function computeOvertimeForClockOut(employeeId, clockOutTime, allPunches)
   const shiftStart = findShiftStart(employeeId, clockOutTime, allPunches);
   if (!shiftStart) return { total_regular_minutes: 0, total_overtime_minutes: 0 };
   const breaks = getBreaksBetween(employeeId, shiftStart.punch_time, clockOutTime, allPunches);
-  const shiftMinutes = computeShiftMinutes(shiftStart.punch_time, clockOutTime, breaks);
+  // A lunch nobody punched comes out of paid time when the day's schedule
+  // says so (Admin → Work Schedules, "take unpunched lunch out of paid hours").
+  const lunchDeducted = unpunchedLunchDeduction(employeeId, shiftStart.punch_time, clockOutTime, allPunches);
+  const shiftMinutes = Math.max(0, computeShiftMinutes(shiftStart.punch_time, clockOutTime, breaks) - lunchDeducted);
   const priorToday = getPriorRegularMinutes(employeeId, clockOutTime, allPunches, true);
   const priorWeek = getPriorRegularMinutes(employeeId, clockOutTime, allPunches, false);
-  return splitRegularOvertime(shiftMinutes, priorToday, priorWeek);
+  return { ...splitRegularOvertime(shiftMinutes, priorToday, priorWeek), lunch_deducted_minutes: lunchDeducted };
 }
 
 // Sums a date-range's regular/overtime minutes by re-running the shared

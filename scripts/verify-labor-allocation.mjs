@@ -2,6 +2,7 @@
 // (ShopFabrication.jsx open-pieces list). Run: node scripts/verify-labor-allocation.mjs
 import {
   allocateLogMinutes, parkedIntervalsFromEvents, unallocatedWaitMinutes, laborMinutes, workerDayTieOut, inspectionWaitMinutes,
+  offClockIntervalsFromPunches,
 } from '../src/lib/laborAllocation.js';
 
 const T0 = new Date('2026-11-25T07:00:00').getTime();
@@ -76,6 +77,25 @@ const PIECES = ['A', 'B', 'C', 'D', 'E'];
   check('  labor minutes summed', rows[0].laborMinutes, 110);
   check('  attendance minutes', rows[0].attendanceMinutes, 90);
   check('  flagged (1 = yes)', rows[0].flagged ? 1 : 0, 1);
+}
+
+{
+  console.log('\nlunch on the time clock (work schedules)');
+  const punch = (type, min) => ({ employee_id: 'e1', punch_type: type, punch_time: at(min) });
+  // Two pieces open 0-120; lunch break 60-90 -> 90 working minutes split 2 ways.
+  const logs = [log('A', 0, 120), log('B', 0, 120)];
+  const off = offClockIntervalsFromPunches([punch('Clock_In', 0), punch('Start_Break', 60), punch('End_Break', 90)]);
+  check('  one break interval', off.length, 1);
+  check('  A gets 45', allocateLogMinutes(logs[0], logs, new Map(), at(120), undefined, off), 45);
+  check('  B gets 45', allocateLogMinutes(logs[1], logs, new Map(), at(120), undefined, off), 45);
+  // Lunch by clocking out and back in counts the same.
+  const off2 = offClockIntervalsFromPunches([punch('Clock_In', 0), punch('Clock_Out', 60), punch('Clock_In', 90)]);
+  check('  clock-out lunch: A gets 45', allocateLogMinutes(logs[0], logs, new Map(), at(120), undefined, off2), 45);
+  // Clocked out at 100 and never back: a timer left running to 120 stops counting at 100.
+  const off3 = offClockIntervalsFromPunches([punch('Clock_In', 0), punch('Clock_Out', 100)]);
+  check('  clocked out at 100, single piece to 120', allocateLogMinutes(log('A', 0, 120), [log('A', 0, 120)], new Map(), at(120), undefined, off3), 100);
+  // No punches (shop not on the time clock): unchanged.
+  check('  no punches = no change', allocateLogMinutes(logs[0], logs, new Map(), at(120), undefined, offClockIntervalsFromPunches([])), 60);
 }
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nall checks passed');

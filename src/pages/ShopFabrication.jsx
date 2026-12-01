@@ -37,6 +37,7 @@ import ShopPieceBlueprint from '@/components/shop/ShopPieceBlueprint';
 import AssemblyPartsTable from '@/components/projects/AssemblyPartsTable';
 import InspectionQueuePanel, { STAGE_LABEL } from '@/components/shop-floor/InspectionQueuePanel';
 import { laborMinutes, workerDayTieOut } from '@/lib/laborAllocation';
+import { scheduleForEmployee, shiftEndFor } from '@/lib/workSchedules';
 import { closeStationLogs } from '@/lib/shopLaborClose';
 import { notifyUsersByRole } from '@/lib/notifyRoles';
 import {
@@ -90,8 +91,9 @@ const assertStationCertClearance = async (employeeNumber, stationId) => {
 };
 
 // No real backend/cron exists in this app — the "shift-end fail-safe" runs as
-// a client-side check on page load instead of a true midnight cron job.
-const SHIFT_END_HOUR = 17;
+// a client-side check on page load instead of a true midnight cron job. Each
+// timer stops at the end of that worker's scheduled shift (Admin → Work
+// Schedules), else the company default schedule's end, else 5 PM.
 
 const isPastShiftEnd = (log) => {
   if (log.status !== 'In_Progress') return false;
@@ -312,11 +314,19 @@ export default function ShopFabrication() {
       const failSafeLogs = logsData.filter(isPastShiftEnd);
       let finalLogs = logsData;
       if (failSafeLogs.length > 0) {
+        const [workers, workSchedules] = await Promise.all([
+          db.entities.employees.list('-created_date', 5000).catch(() => []),
+          db.entities.WorkSchedule.list('name', 500).catch(() => []),
+        ]);
+        // The tablet's typed ID is the employee number (sometimes "EMP-n").
+        const byNumber = new Map();
+        workers.forEach((e) => {
+          const n = String(e.employee_number || '').trim();
+          if (n) { byNumber.set(n, e); byNumber.set(`EMP-${n}`, e); }
+        });
         const endTimes = new Map(failSafeLogs.map((log) => {
-          const started = new Date(log.start_time);
-          const cutoff = new Date(started);
-          cutoff.setHours(SHIFT_END_HOUR, 0, 0, 0);
-          return [log.id, (cutoff < started ? started : cutoff).toISOString()];
+          const worker = byNumber.get(String(log.employee_id || '').trim()) || null;
+          return [log.id, shiftEndFor(scheduleForEmployee(worker, workSchedules), log.start_time).toISOString()];
         }));
         const fixed = await closeStationLogs(failSafeLogs, { status: 'Paused', endTimes, autoPaused: true, elapsedFloor: 0, knownLogs: logsData });
         const fixedIds = new Set(fixed.map((f) => f.id));

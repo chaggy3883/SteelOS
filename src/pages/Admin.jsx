@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { useSearchParams, Link, useLocation } from 'react-router-dom';
 import { db } from '@/api/apiClient';
-import { ShieldCheck, Users, ScrollText, Calculator, MapPin, Database, Plug, Loader2, Boxes, Palette, LayoutTemplate, Layers, Tags, Truck, Radar, Wrench, CalendarClock, Percent, DollarSign, UserCog, HardHat, Presentation, ClipboardCheck, Package, FileImage, Factory } from 'lucide-react';
+import { ShieldCheck, Users, ScrollText, Calculator, MapPin, Database, Plug, Loader2, Boxes, Palette, LayoutTemplate, Layers, Tags, Truck, Radar, Wrench, CalendarClock, Percent, DollarSign, UserCog, HardHat, Presentation, ClipboardCheck, Package, FileImage, Factory, Clock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { getEffectiveCompany, isAdminUser, isSuperAdmin, isImpersonating } from '@/lib/tenantContext';
 import { hasModule } from '@/lib/moduleEntitlement';
@@ -73,6 +73,8 @@ const NAV_LINKS = [
   { path: '/admin/intelligence-rules', label: 'Intelligence Rules', icon: Radar },
   { path: '/admin/service-schedules', label: 'Equipment Service Schedules', icon: Wrench },
   { path: '/admin/pto-policies', label: 'PTO Policies', icon: CalendarClock, roles: ['hr_admin', 'payroll_admin'] },
+  // Shift times + lunch per employee, and the late / long-lunch report.
+  { path: '/admin/work-schedules', label: 'Work Schedules', icon: Clock, roles: ['hr_admin', 'shop_manager'] },
   { path: '/admin/commission-setup', label: 'Sales Commission Setup', icon: DollarSign },
   { path: '/admin/salesman-rates', label: 'Salesman Commission Rates', icon: Percent, roles: ['hr_admin', 'payroll_admin'] },
   { path: '/admin/tm-labor-rates', label: 'T&M Labor Rates', icon: HardHat, roles: ['hr_admin', 'payroll_admin'] },

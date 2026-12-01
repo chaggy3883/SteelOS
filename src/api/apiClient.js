@@ -87,6 +87,7 @@ const createLocalApi = () => ({
     payroll_document_mappings: lazyEntity('payroll_document_mappings'),
     time_off_requests: lazyEntity('time_off_requests'),
     PtoPolicy: lazyEntity('PtoPolicy'),
+    WorkSchedule: lazyEntity('WorkSchedule'),
     EmployeePtoPolicy: lazyEntity('EmployeePtoPolicy'),
     PtoBalance: lazyEntity('PtoBalance'),
     PtoTransaction: lazyEntity('PtoTransaction'),

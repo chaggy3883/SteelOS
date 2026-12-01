@@ -56,6 +56,8 @@ const TRUE_MINIMAL_SHARED = [
   '/settings',
   '/admin',
   '/employee-center',
+  // Every company runs a time clock, so schedules and the late report come with every pack.
+  '/admin/work-schedules',
   '/system-integrations',
   '/executive-analytics',
   '/meeting-mode',

@@ -207,13 +207,6 @@ export const ONBOARDING_SECTIONS = [
         how: 'Load the stock schedules. The admin can fully change them.',
         provides: 'Equipment list',
       },
-      {
-        key: 'shift_times',
-        label: 'Shift times',
-        owner: 'admin', kind: 'company', path: '/admin/employees',
-        how: 'The company admin sets their shift times.',
-        codeWork: 'Shift end is fixed at 5 PM in code. Per-employee schedules are planned.',
-      },
     ],
   },
   {
@@ -258,6 +251,12 @@ export const ONBOARDING_SECTIONS = [
         label: 'Employees and certifications',
         owner: 'admin', kind: 'company', path: '/admin/employees',
         how: 'The company admin enters employees and their certifications (OSHA 10, rigging and so on). Shop stations check these.',
+      },
+      {
+        key: 'shift_times',
+        label: 'Work schedules (shifts and lunch)',
+        owner: 'admin', kind: 'company', path: '/admin/work-schedules',
+        how: 'The company admin (or shop manager / HR admin) adds their schedules (start, end, lunch, grace minutes, lunch deduct), picks the company default and assigns employees. Show them the Late & Lunch Report and how to print it.',
       },
       {
         key: 'pto',

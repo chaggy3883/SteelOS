@@ -139,6 +139,10 @@
       "default": false,
       "description": "Set by HR (DirectDepositPanel.jsx, /payroll/setup) only after an EmployeeBankAccount is on file and HR-verified. When true, locking a PayrollRun creates an AchOutgoing row for this employee instead of a paper check."
     },
+    "work_schedule_id": {
+      "type": ["string", "null"],
+      "description": "This employee's WorkSchedule. Empty = the company's default schedule. Set at Admin > Work Schedules."
+    },
     "supervisor_name": {
       "type": "string"
     },

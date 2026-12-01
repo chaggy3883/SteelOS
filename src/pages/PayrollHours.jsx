@@ -13,6 +13,7 @@ import { computeOvertimeForClockOut, startOfWeek } from '@/lib/attendanceMath';
 import { hasModule } from '@/lib/moduleEntitlement';
 import { getEffectiveCompany, isSuperAdmin, isImpersonating } from '@/lib/tenantContext';
 import ModuleLocked from '@/components/shared/ModuleLocked';
+import { attendanceExceptions, canManageSchedules, lateReportLink } from '@/lib/workSchedules';
 
 const ALLOWED_ROLES = ['admin', 'super_admin', 'payroll_admin', 'controller', 'project_manager', 'shop_manager'];
 const ACTIVE_PROJECT_STATUSES = ['awarded', 'engineering', 'fabrication', 'erection'];
@@ -20,6 +21,8 @@ const WEEKDAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
 const dateKey = (d) => d.toISOString().slice(0, 10);
+// Local calendar day 'YYYY-MM-DD' (matches workSchedules.js's day grouping).
+const localDayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const shortDate = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
 
 function buildWeekDays(anchorDateStr) {
@@ -70,6 +73,7 @@ export default function PayrollHours() {
   const [equipmentLogs, setEquipmentLogs] = useState([]);
   const [fleetAssets, setFleetAssets] = useState([]);
   const [company, setCompany] = useState(null);
+  const [workSchedules, setWorkSchedules] = useState([]);
 
   const [anchorDate, setAnchorDate] = useState(todayStr());
   const [departmentFilter, setDepartmentFilter] = useState('all');
@@ -131,6 +135,7 @@ export default function PayrollHours() {
       setEquipmentLogs(equipLogs);
       setFleetAssets(assets);
       setCompany(effectiveCompany);
+      db.entities.WorkSchedule.list('name', 200).then(setWorkSchedules).catch(() => setWorkSchedules([]));
     } catch (e) {
       console.error('Failed to load hours-at-a-glance data', e);
     } finally {
@@ -151,6 +156,17 @@ export default function PayrollHours() {
     });
     return map;
   }, [allPunches]);
+
+  // Late / lunch flags per employee per day against their work schedule.
+  const attendanceFlags = useMemo(() => {
+    const map = new Map();
+    if (!workSchedules.length) return map;
+    attendanceExceptions({ punches: allPunches, employees, schedules: workSchedules, from: weekDays[0].date, to: weekDays[6].date })
+      .forEach((r) => { if (r.flags.length) map.set(`${r.employeeId}|${r.date}`, r); });
+    return map;
+  }, [allPunches, employees, workSchedules, weekDays]);
+  const canOpenLateReport = canManageSchedules(currentUser?.roles);
+  const FLAG_SHORT = { late: 'Late', long_lunch: 'Long lunch', missed_lunch: 'No lunch', early_out: 'Left early' };
 
   const weekMinutesByEmployee = useMemo(() => {
     const map = {};
@@ -390,10 +406,22 @@ export default function PayrollHours() {
               const weekTotalHours = hoursOf(weekTotal.regularMinutes + weekTotal.overtimeMinutes);
               return (
                 <tr key={emp.id} className="border-b border-border/50 hover:bg-muted/30">
-                  <td className="py-2 px-3 font-medium whitespace-nowrap">{emp.full_name}</td>
+                  <td className="py-2 px-3 font-medium whitespace-nowrap">
+                    {emp.full_name}
+                    {(() => {
+                      const n = weekDays.filter((d) => attendanceFlags.has(`${emp.id}|${localDayKey(d.date)}`)).length;
+                      if (!n) return null;
+                      const badge = <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-300 font-medium align-middle">{n} day{n === 1 ? '' : 's'} flagged</span>;
+                      return canOpenLateReport
+                        ? <a href={lateReportLink({ employeeId: emp.id, from: localDayKey(weekDays[0].date), to: localDayKey(weekDays[6].date) })} className="hover:underline" data-hours-flag={emp.id}>{badge}</a>
+                        : badge;
+                    })()}
+                  </td>
                   {perDay.map((d, dayIdx) => {
                     const totalMinutes = d.regularMinutes + d.overtimeMinutes;
                     const totalHrs = hoursOf(totalMinutes);
+                    const flagged = attendanceFlags.get(`${emp.id}|${localDayKey(weekDays[dayIdx].date)}`);
+                    const flagLine = flagged ? <div className="text-[10px] text-amber-700 dark:text-amber-300" title="Against the employee's work schedule">{flagged.flags.map((f) => FLAG_SHORT[f]).join(', ')}</div> : null;
                     if (totalMinutes <= 0) {
                       return <td key={dayIdx} className="text-center py-2 px-2 text-muted-foreground cursor-pointer" onClick={() => setSelectedCell({ employee: emp, dayIdx })}>—</td>;
                     }
@@ -407,6 +435,7 @@ export default function PayrollHours() {
                         ) : (
                           <span>{totalHrs.toFixed(1)}</span>
                         )}
+                        {flagLine}
                       </td>
                     );
                   })}

@@ -7,6 +7,7 @@ import { computeOvertimeForClockOut, resolveLaborScaleFromCategory, computeMulti
 import { getPayrollRateScalesCents } from '@/lib/burdenedLabor';
 import { isMobileDevice, captureLocationCoordinates } from '@/lib/mobilePunch';
 import { normalizeTargetMinutes } from '@/lib/shopOpsMetrics';
+import { scheduleForEmployee, scheduleSnapshot, lateMinutesFor, scheduledDay } from '@/lib/workSchedules';
 import { hasFullEmployeeAccess } from '@/lib/employeesApi';
 import { isEmployeeActive, DEACTIVATION_MESSAGE } from '@/lib/employeeAuth';
 import {
@@ -99,6 +100,9 @@ export default function EmployeeCenter() {
   const [projects, setProjects] = useState([]);
   const [costCodes, setCostCodes] = useState([]);
   const [punches, setPunches] = useState([]);
+  // The company's work schedules — today's shift line under the punch
+  // buttons, and the snapshot stamped on the day's first clock-in.
+  const [workSchedules, setWorkSchedules] = useState([]);
   const [selectedProjectId, setSelectedProjectId] = useState('');
   const [laborCategory, setLaborCategory] = useState('');
 
@@ -243,6 +247,7 @@ export default function EmployeeCenter() {
     // Idempotent (see ptoEngine's policy_year_end comparison), so it's safe
     // to run on every login rather than only the first one after the date.
     await runAnniversaryRenewalCheckForEmployee(employeeRecord).catch(() => {});
+    db.entities.WorkSchedule.list('name', 200).then(setWorkSchedules).catch(() => setWorkSchedules([]));
     const [punchData, leaveData, payrollData, expenseData, balanceData, lockedRuns, allPeriods, bankAccounts, employeeLines, employeeTaxWithholdings, employeeDeductions, employerTaxRules, reports] = await Promise.all([
       db.entities.attendance_punches.filter({ employee_id: employeeId }, '-created_date', 200),
       db.entities.time_off_requests.filter({ employee_id: employeeId }, '-created_date', 100),
@@ -468,6 +473,19 @@ export default function EmployeeCenter() {
       note,
       note_added_after_cutoff: false,
     };
+    // First clock-in of the day: record the schedule it's judged against and
+    // how late it was (the Work Schedules late report reads these).
+    let lateBy = 0;
+    const todayKey = new Date(punch_time).toDateString();
+    if (punchType === 'Clock_In' && !punches.some((p) => p.punch_type === 'Clock_In' && new Date(p.punch_time).toDateString() === todayKey)) {
+      const schedules = await db.entities.WorkSchedule.list('name', 200).catch(() => workSchedules);
+      const sched = scheduleForEmployee(employee, schedules);
+      if (sched) {
+        payload.schedule_snapshot = scheduleSnapshot(sched);
+        payload.late_minutes = lateMinutesFor(sched, punch_time);
+        lateBy = payload.late_minutes || 0;
+      }
+    }
     if (punchType === 'Clock_Out') {
       const allEmployeePunches = await db.entities.attendance_punches.filter({ employee_id: employee.id }, '-created_date', 500);
       Object.assign(payload, computeOvertimeForClockOut(employee.id, punch_time, allEmployeePunches));
@@ -477,7 +495,10 @@ export default function EmployeeCenter() {
     setPendingPunchNote('');
     toast({
       title: `${punchType.replace('_', ' ')} recorded`,
-      description: isMobile ? (coordinates ? `Remote mobile punch — location captured` : 'Remote mobile punch — location unavailable') : undefined,
+      description: [
+        lateBy ? `${lateBy} min after your scheduled start.` : null,
+        isMobile ? (coordinates ? 'Remote mobile punch — location captured' : 'Remote mobile punch — location unavailable') : null,
+      ].filter(Boolean).join(' ') || undefined,
     });
   };
 
@@ -950,6 +971,18 @@ export default function EmployeeCenter() {
                   <span className="text-blue-700 dark:text-blue-400">Mobile device detected — punches here are tagged as remote and capture your location.</span>
                 </div>
               )}
+
+              {(() => {
+                const today = scheduledDay(scheduleForEmployee(employee, workSchedules), new Date());
+                if (!today) return null;
+                const t = (d) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+                return (
+                  <p className="text-sm text-muted-foreground" data-today-schedule>
+                    Today's shift: <span className="font-medium text-foreground">{t(today.start)} – {t(today.end)}</span>
+                    {today.lunchStart ? ` • lunch ${t(today.lunchStart)} (${today.lunchMinutes} min${today.lunchPunchRequired ? ', clock out' : ''})` : ''}
+                  </p>
+                );
+              })()}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 max-w-2xl">
                 <Button size="lg" className="h-24 sm:h-20 flex-col gap-1 bg-green-600 hover:bg-green-700 text-white border-0" disabled={isAdminViewing || currentState !== 'OUT'} onClick={() => handlePunch('Clock_In')}>

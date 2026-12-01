@@ -64,6 +64,18 @@
       "default": false,
       "description": "Set true once, permanently, if the note on this punch was added/edited after the punch's own date fell inside a pay period whose PayrollRun is already 'locked' — flags it for payroll_admin review in TimeEntryPanel.jsx. Never cleared by a later edit; note_reviewed_by/note_reviewed_at track the review separately."
     },
+    "schedule_snapshot": {
+      "type": ["object", "null"],
+      "description": "Set on the first Clock_In of a day: the employee's WorkSchedule as it was then (start/end/lunch/grace), so later schedule edits don't change how that day is judged. See scheduleSnapshot() in src/lib/workSchedules.js."
+    },
+    "lunch_deducted_minutes": {
+      "type": ["number", "null"],
+      "description": "On a Clock_Out: minutes of scheduled lunch taken out of this shift's paid time because no lunch was punched and the day's schedule has auto_deduct_lunch on (unpunchedLunchDeduction in src/lib/workSchedules.js)."
+    },
+    "late_minutes": {
+      "type": ["number", "null"],
+      "description": "Set on the first Clock_In of a scheduled work day: minutes after the scheduled start (0 when within the grace period). null = no scheduled shift that day."
+    },
     "note_reviewed_by": {
       "type": ["string", "null"],
       "description": "Set when payroll_admin/admin acknowledges a note_added_after_cutoff punch in TimeEntryPanel.jsx's Punch Notes review section."

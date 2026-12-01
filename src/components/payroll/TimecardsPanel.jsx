@@ -10,6 +10,7 @@ import { useToast } from '@/components/ui/use-toast';
 import { useAuth } from '@/lib/AuthContext';
 import { getEffectiveRule } from '@/lib/payrollRules';
 import { allocateLaborToJobs } from '@/lib/payrollEngine';
+import { attendanceExceptions, summarizeExceptions, canManageSchedules, lateReportLink } from '@/lib/workSchedules';
 
 const STATUS_STYLES = {
   unsubmitted: 'bg-gray-500/10 text-gray-500 border-gray-500/20',
@@ -35,6 +36,9 @@ export default function TimecardsPanel({ employees, payPeriods, payrollRules }) 
   const [lockedPeriodIds, setLockedPeriodIds] = useState(new Set());
   const [overrideTarget, setOverrideTarget] = useState(null);
   const [overrideReason, setOverrideReason] = useState('');
+  // Time clock punches + work schedules → late / lunch flags for the period.
+  const [punches, setPunches] = useState([]);
+  const [workSchedules, setWorkSchedules] = useState([]);
 
   useEffect(() => { load(); }, []);
   useEffect(() => { if (payPeriods.length > 0 && !periodId) setPeriodId(payPeriods[0].id); }, [payPeriods]);
@@ -52,6 +56,10 @@ export default function TimecardsPanel({ employees, payPeriods, payrollRules }) 
       setTimeEntries(te);
       setPayRates(rates);
       setLockedPeriodIds(new Set(lockedRuns.map((r) => r.pay_period_id)));
+      Promise.all([
+        db.entities.attendance_punches.list('-punch_time', 20000).catch(() => []),
+        db.entities.WorkSchedule.list('name', 200).catch(() => []),
+      ]).then(([p, s]) => { setPunches(p); setWorkSchedules(s); });
     } catch (e) {
       toast({ title: 'Unable to load timecards', variant: 'destructive' });
     } finally {
@@ -71,6 +79,13 @@ export default function TimecardsPanel({ employees, payPeriods, payrollRules }) 
     if (!period) return [];
     return timeEntries.filter((t) => t.employee_id === employeeId && t.work_date >= period.period_start && t.work_date <= period.period_end);
   };
+
+  const attendanceByEmployee = useMemo(() => {
+    if (!period || !workSchedules.length) return new Map();
+    const rows = attendanceExceptions({ punches, employees, schedules: workSchedules, from: `${period.period_start}T00:00:00`, to: `${period.period_end}T00:00:00` });
+    return new Map(summarizeExceptions(rows).map((s) => [s.employeeId, s]));
+  }, [period, punches, employees, workSchedules]);
+  const canOpenReport = canManageSchedules(user?.roles || user?.user?.roles);
 
   const timecardFor = (employeeId) => timecards.find((t) => t.employee_id === employeeId && t.pay_period_id === periodId) || null;
 
@@ -186,15 +201,16 @@ export default function TimecardsPanel({ employees, payPeriods, payrollRules }) 
                   <th className="text-right py-2 px-3">Reg Hrs</th>
                   <th className="text-right py-2 px-3">OT Hrs</th>
                   <th className="text-right py-2 px-3">DT Hrs</th>
+                  <th className="text-left py-2 px-3">Attendance</th>
                   <th className="text-left py-2 px-3">Status</th>
                   <th className="text-right py-2 px-3">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
-                  <tr><td colSpan={7} className="py-8 text-center text-sm text-muted-foreground">Loading…</td></tr>
+                  <tr><td colSpan={8} className="py-8 text-center text-sm text-muted-foreground">Loading…</td></tr>
                 ) : activeEmployees.length === 0 ? (
-                  <tr><td colSpan={7} className="py-8 text-center text-sm text-muted-foreground">No active employees</td></tr>
+                  <tr><td colSpan={8} className="py-8 text-center text-sm text-muted-foreground">No active employees</td></tr>
                 ) : activeEmployees.map((emp) => {
                   const tc = timecardFor(emp.id);
                   const entryCount = entriesForEmployeeInPeriod(emp.id).length;
@@ -215,6 +231,22 @@ export default function TimecardsPanel({ employees, payPeriods, payrollRules }) 
                       <td className="py-2 px-3 text-right font-mono">{(tc?.total_regular_hours ?? 0).toFixed(2)}</td>
                       <td className="py-2 px-3 text-right font-mono">{(tc?.total_ot_hours ?? 0).toFixed(2)}</td>
                       <td className="py-2 px-3 text-right font-mono">{(tc?.total_double_time_hours ?? 0).toFixed(2)}</td>
+                      <td className="py-2 px-3 text-xs" data-timecard-attendance={emp.id}>
+                        {(() => {
+                          const a = attendanceByEmployee.get(emp.id);
+                          const parts = a ? [
+                            a.lateDays ? `${a.lateDays} late (${a.lateMinutes}m)` : null,
+                            a.longLunches ? `${a.longLunches} long lunch` : null,
+                            a.missedLunch ? `${a.missedLunch} no lunch punch` : null,
+                            a.earlyOuts ? `${a.earlyOuts} left early` : null,
+                          ].filter(Boolean) : [];
+                          if (!parts.length) return <span className="text-muted-foreground">{a ? 'On time' : '—'}</span>;
+                          const text = <span className="text-amber-700 dark:text-amber-300">{parts.join(' · ')}</span>;
+                          return canOpenReport
+                            ? <a className="hover:underline" href={lateReportLink({ employeeId: emp.id, from: period.period_start, to: period.period_end })}>{text}</a>
+                            : text;
+                        })()}
+                      </td>
                       <td className="py-2 px-3">
                         <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${STATUS_STYLES[tc?.status || 'unsubmitted']}`}>{titleCase(tc?.status || 'unsubmitted')}</span>
                       </td>

@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { useToast } from '@/components/ui/use-toast';
 import { useAuth } from '@/lib/AuthContext';
 import { computeTimeEntryHours } from '@/lib/payrollEngine';
+import { scheduleForEmployee, scheduledLunchDeduction } from '@/lib/workSchedules';
 
 const ENTRY_TYPES = ['regular', 'pto', 'holiday'];
 const titleCase = (s) => (s ? String(s).replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) : s);
@@ -36,6 +37,9 @@ export default function TimeEntryPanel({ employees, projects, costCodes, payPeri
   const [employeeFilter, setEmployeeFilter] = useState('all');
   const [lockedPeriodIds, setLockedPeriodIds] = useState(new Set());
   const [punchNotes, setPunchNotes] = useState([]);
+  // Work schedules — a schedule with auto_deduct_lunch takes its lunch out
+  // of an entry that covers it (Admin → Work Schedules).
+  const [workSchedules, setWorkSchedules] = useState([]);
 
   useEffect(() => { load(); }, []);
 
@@ -50,6 +54,7 @@ export default function TimeEntryPanel({ employees, projects, costCodes, payPeri
       setEntries(te);
       setLockedPeriodIds(new Set(lockedRuns.map((r) => r.pay_period_id)));
       setPunchNotes(punches.filter((p) => p.note));
+      db.entities.WorkSchedule.list('name', 200).then(setWorkSchedules).catch(() => setWorkSchedules([]));
     } catch (e) {
       toast({ title: 'Unable to load time entries', variant: 'destructive' });
     } finally {
@@ -133,8 +138,12 @@ export default function TimeEntryPanel({ employees, projects, costCodes, payPeri
       toast({ title: 'Employee, date, project, and cost code are required', variant: 'destructive' });
       return;
     }
-    const hours = computeTimeEntryHours(form.clock_in, form.clock_out);
-    if (hours <= 0) {
+    const rawHours = computeTimeEntryHours(form.clock_in, form.clock_out);
+    const lunchDeducted = form.entry_type === 'regular'
+      ? scheduledLunchDeduction(scheduleForEmployee(employees.find((e) => e.id === form.employee_id), workSchedules), form.clock_in, form.clock_out)
+      : 0;
+    const hours = Math.round((rawHours - lunchDeducted / 60) * 100) / 100;
+    if (rawHours <= 0) {
       toast({ title: 'Clock out must be after clock in', variant: 'destructive' });
       return;
     }
@@ -154,6 +163,7 @@ export default function TimeEntryPanel({ employees, projects, costCodes, payPeri
         area_id: form.area_id.trim() || null,
         cost_code_id: form.cost_code_id,
         hours,
+        lunch_deducted_minutes: lunchDeducted,
         entry_type: form.entry_type,
       };
       if (editingEntry) {
@@ -167,7 +177,7 @@ export default function TimeEntryPanel({ employees, projects, costCodes, payPeri
       } else {
         const created = await db.entities.TimeEntry.create(payload);
         setEntries((prev) => [created, ...prev]);
-        toast({ title: `${hours.toFixed(2)} hours logged for ${employeeName(form.employee_id)}` });
+        toast({ title: `${hours.toFixed(2)} hours logged for ${employeeName(form.employee_id)}`, description: lunchDeducted ? `${lunchDeducted} min scheduled lunch taken out.` : undefined });
       }
       setShowForm(false);
       setEditingEntry(null);

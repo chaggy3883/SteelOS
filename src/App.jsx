@@ -56,6 +56,7 @@ import Settings from '@/pages/Settings';
 import Admin from '@/pages/Admin';
 import AuditTrail from '@/pages/AuditTrail';
 import CostCodesAdmin from '@/pages/CostCodesAdmin';
+import WorkSchedulesAdmin from '@/pages/WorkSchedulesAdmin';
 import PtoPoliciesAdmin from '@/pages/PtoPoliciesAdmin';
 import CommissionSetup from '@/pages/CommissionSetup';
 import SalesmanRatesAdmin from '@/pages/SalesmanRatesAdmin';
@@ -214,6 +215,7 @@ const AuthenticatedApp = () => {
           <Route path="/admin/service-schedules" element={<ServiceScheduleAdmin />} />
           <Route path="/admin/service-schedules/:id" element={<ServiceScheduleDetail />} />
           <Route path="/admin/pto-policies" element={<PtoPoliciesAdmin />} />
+          <Route path="/admin/work-schedules" element={<WorkSchedulesAdmin />} />
           <Route path="/admin/commission-setup" element={<CommissionSetup />} />
           <Route path="/admin/salesman-rates" element={<SalesmanRatesAdmin />} />
           <Route path="/admin/tm-labor-rates" element={<TmLaborRatesAdmin />} />

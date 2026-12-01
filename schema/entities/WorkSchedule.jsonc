@@ -1,0 +1,22 @@
+{
+  "name": "WorkSchedule",
+  "type": "object",
+  "description": "A named work schedule (e.g. 'Shop 6:00–4:30'). Employees use employees.work_schedule_id, else the company's is_default schedule. Late clock-ins, long lunches, missed lunch punches and early clock-outs are judged against it (src/lib/workSchedules.js). Edited at Admin > Work Schedules.",
+  "properties": {
+    "company_id": { "type": "string" },
+    "name": { "type": "string" },
+    "work_days": {
+      "type": "array",
+      "items": { "type": "string", "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] }
+    },
+    "start_time": { "type": "string", "description": "Local 'HH:MM' (24-hour)." },
+    "end_time": { "type": "string", "description": "Local 'HH:MM'. At or before start_time = the shift runs past midnight. Also the shop floor's shift end (auto-pausing timers left running)." },
+    "lunch_start": { "type": ["string", "null"], "description": "Local 'HH:MM', or empty for no scheduled lunch." },
+    "lunch_minutes": { "type": "number", "default": 30 },
+    "lunch_punch_required": { "type": "boolean", "default": true, "description": "Employees must clock out (or Start Break) for lunch; working through the lunch window without a punch is flagged." },
+    "auto_deduct_lunch": { "type": "boolean", "default": false, "description": "Payroll: when an employee punches no lunch but works through the scheduled lunch, take the scheduled lunch minutes out of that shift's paid time." },
+    "grace_minutes": { "type": "number", "default": 5, "description": "Minutes allowed before a clock-in counts as late (and before a long lunch or early clock-out is flagged)." },
+    "is_default": { "type": "boolean", "default": false, "description": "The company's default schedule for employees without their own. At most one per company." }
+  },
+  "required": ["name", "work_days", "start_time", "end_time"]
+}

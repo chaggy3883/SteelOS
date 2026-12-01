@@ -27,20 +27,31 @@ import ModuleLocked from '@/components/shared/ModuleLocked';
 import { syncShopPieces } from '@/lib/shopPieceSync';
 import { laborMinutes } from '@/lib/laborAllocation';
 import { closeStationLogs } from '@/lib/shopLaborClose';
+import { parseHM, FALLBACK_SHIFT_END } from '@/lib/workSchedules';
 
 const REFRESH_INTERVAL_MS = 45000;
 
-// Matches ShopFabrication.jsx's SHIFT_END_HOUR=17 fail-safe convention — this
-// app has no real shift-scheduling entity, so "current shift" here is a
-// presentational label derived from the same single day-shift cutoff, not a
-// stored schedule.
-const SHIFT_END_HOUR = 17;
-const currentShiftLabel = (now) => (now.getHours() < SHIFT_END_HOUR ? '1st Shift' : '2nd Shift');
+// "1st Shift" until the company default schedule's end (Admin → Work
+// Schedules), "2nd Shift" after; 5 PM when no schedule is set up. An
+// overnight default schedule is "1st Shift" from its start until its end.
+const currentShiftLabel = (now, sched) => {
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const endMin = parseHM(sched?.end_time) ?? parseHM(FALLBACK_SHIFT_END);
+  const startMin = parseHM(sched?.start_time);
+  const onFirst = startMin != null && endMin <= startMin ? (nowMin >= startMin || nowMin < endMin) : nowMin < endMin;
+  return onFirst ? '1st Shift' : '2nd Shift';
+};
 
 export default function ShopFloorCommandCenter() {
   useDocumentTitle('SteelOS — Shop Floor Command Center');
   const { toast } = useToast();
   const [allPieces, setAllPieces] = useState([]);
+  const [defaultSchedule, setDefaultSchedule] = useState(null);
+  useEffect(() => {
+    db.entities.WorkSchedule.list('name', 200)
+      .then((rows) => setDefaultSchedule(rows.find((r) => r.is_default) || null))
+      .catch(() => setDefaultSchedule(null));
+  }, []);
   const [allStationLogs, setAllStationLogs] = useState([]);
   const [pieceMarks, setPieceMarks] = useState([]);
   const stationConfig = useShopStationConfig();
@@ -384,7 +395,7 @@ export default function ShopFloorCommandCenter() {
       <div className="flex items-center justify-between border-b border-neutral-700 pb-4">
         <div>
           <p className="text-2xl font-bold">{now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</p>
-          <p className="text-lg text-neutral-400">{currentShiftLabel(now)}</p>
+          <p className="text-lg text-neutral-400">{currentShiftLabel(now, defaultSchedule)}</p>
         </div>
         <div className="flex items-center gap-3">
           <Clock className="w-8 h-8 text-primary" />
