@@ -13,7 +13,8 @@ import PageHeader from '@/components/ui/PageHeader';
 import { useToast } from '@/components/ui/use-toast';
 import LogoUploader from '@/components/admin/LogoUploader';
 import LoginSlideshowManager from '@/components/admin/LoginSlideshowManager';
-import { ShieldAlert, LogIn, LogOut, Plus, Webhook, Building2, AlertTriangle, Cpu, Sparkles, Users, Clock } from 'lucide-react';
+import { onboardingProgress } from '@/lib/onboardingChecklist';
+import { ShieldAlert, LogIn, LogOut, Plus, Webhook, Building2, AlertTriangle, Cpu, Sparkles, Users, Clock, ListChecks } from 'lucide-react';
 
 const SUBSCRIPTION_STATUSES = ['Active', 'Past_Due', 'Inactive'];
 const SUBSCRIPTION_PLANS = [
@@ -433,12 +434,13 @@ export default function SuperAdminDashboard() {
               <th className="text-left py-3 px-4">Simulate Webhook</th>
               <th className="text-left py-3 px-4">Modules</th>
               <th className="text-left py-3 px-4">Logo</th>
+              <th className="text-left py-3 px-4">Onboarding</th>
               <th className="text-right py-3 px-4">Action</th>
             </tr>
           </thead>
           <tbody>
             {filteredTenants.length === 0 ? (
-              <tr><td colSpan={7} className="py-12 text-center text-muted-foreground">No tenants match this filter.</td></tr>
+              <tr><td colSpan={8} className="py-12 text-center text-muted-foreground">No tenants match this filter.</td></tr>
             ) : filteredTenants.map((company) => (
               <tr key={company.id} className="border-b border-border/50">
                 <td className="py-3 px-4 font-medium">{company.name}</td>
@@ -482,6 +484,18 @@ export default function SuperAdminDashboard() {
                     savedScalePct={company.logo_scale_pct}
                     onSave={(dataUri, scalePct) => handleLogoChange(company, dataUri, scalePct)}
                   />
+                </td>
+                <td className="py-3 px-4">
+                  {(() => {
+                    const p = onboardingProgress(company);
+                    return (
+                      <Button size="sm" variant="outline" className="gap-1.5 min-w-[150px] justify-start" onClick={() => navigate(`/super-admin/onboarding/${company.id}`)} data-onboarding-link={company.id}>
+                        <ListChecks className="w-3.5 h-3.5" />
+                        <span className="font-mono text-xs">{p.done}/{p.total}</span>
+                        <span className="h-1.5 flex-1 rounded-full bg-muted overflow-hidden"><span className="block h-full bg-green-500" style={{ width: `${p.pct}%` }} /></span>
+                      </Button>
+                    );
+                  })()}
                 </td>
                 <td className="py-3 px-4 text-right">
                   <Button size="sm" variant="outline" className="gap-1.5" onClick={() => handleLogIntoInstance(company)}>

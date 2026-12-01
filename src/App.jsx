@@ -84,6 +84,7 @@ import GarnishmentsReport from '@/pages/GarnishmentsReport';
 import Retirement401kReport from '@/pages/Retirement401kReport';
 import EmployeeCenter from '@/pages/EmployeeCenter';
 import SuperAdminDashboard from '@/pages/SuperAdminDashboard';
+import CompanyOnboarding from '@/pages/CompanyOnboarding';
 import ExecutiveAnalytics from '@/pages/ExecutiveAnalytics';
 import SystemIntegrations from '@/pages/SystemIntegrations';
 import FieldOperations from '@/pages/FieldOperations';
@@ -199,6 +200,7 @@ const AuthenticatedApp = () => {
           <Route path="/payroll/401k-contributions" element={<Retirement401kReport />} />
           <Route path="/employee-center" element={<EmployeeCenter />} />
           <Route path="/super-admin/dashboard" element={<SuperAdminDashboard />} />
+          <Route path="/super-admin/onboarding/:companyId" element={<CompanyOnboarding />} />
           <Route path="/executive-analytics" element={<ExecutiveAnalytics />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/admin" element={<Admin />} />

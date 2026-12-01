@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
-import { useOutletContext } from 'react-router-dom';
+import { useOutletContext, useSearchParams } from 'react-router-dom';
 import { Building2, Brain, Bell, Layers, Tablet, Loader2, FileSpreadsheet, Sparkles, ListChecks, FileText } from 'lucide-react';
 import TemplateVaultPanel from '@/components/settings/TemplateVaultPanel';
 import ProposalTermsPanel from '@/components/settings/ProposalTermsPanel';
@@ -58,6 +58,8 @@ export default function Settings() {
   useDocumentTitle('SteelOS — Settings');
   const { toast } = useToast();
   const { user } = useOutletContext() || {};
+  // ?tab=... opens a specific tab (the onboarding checklist links straight to one).
+  const [searchParams] = useSearchParams();
   const [aiRules, setAiRules] = useState(AI_RULES);
   const [newRule, setNewRule] = useState('');
   const [provisioning, setProvisioning] = useState(false);
@@ -218,7 +220,7 @@ export default function Settings() {
     <div className="p-6 animate-fade-in w-full max-w-none">
       <PageHeader title="Settings" subtitle="Configure SteelOS for your organization" />
 
-      <Tabs defaultValue="company">
+      <Tabs defaultValue={searchParams.get('tab') || 'company'}>
         <TabsList className="mb-6">
           <TabsTrigger value="company"><Building2 className="w-4 h-4 mr-1.5" /> Company</TabsTrigger>
           <TabsTrigger value="ai"><Brain className="w-4 h-4 mr-1.5" /> AI Rules</TabsTrigger>

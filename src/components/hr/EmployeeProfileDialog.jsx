@@ -56,7 +56,7 @@ function CompanyEmailField({ employee, roles, onUpdated }) {
       <Label className="text-xs">Company Email</Label>
       {canEdit ? (
         <div className="flex items-center gap-2 mt-1">
-          <Input type="email" value={value} onChange={(e) => setValue(e.target.value)} placeholder="name@hancocksteel.com" className="max-w-xs" />
+          <Input type="email" value={value} onChange={(e) => setValue(e.target.value)} placeholder="name@company.com" className="max-w-xs" />
           {dirty && (
             <Button size="sm" onClick={handleSave} disabled={saving} className="gap-1.5 steel-gradient text-white border-0">
               <Save className="w-3.5 h-3.5" />{saving ? 'Saving…' : 'Save'}

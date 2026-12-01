@@ -164,6 +164,11 @@
       "type": "string",
       "format": "date",
       "description": "Date shown in the per-page proposal PDF footer (\"Last Updated [date]\"), alongside the buyer-initials line — tracks when this company's CompanyProposalTerms content was last revised. Editable from Settings > Company."
+    },
+    "onboarding": {
+      "type": ["object", "null"],
+      "default": null,
+      "description": "SteelOS onboarding checklist progress, edited only from Super Admin > Onboarding (CompanyOnboarding.jsx). { started_at, items: { [itemKey]: { status: 'todo'|'in_progress'|'done'|'na', notes, updated_by, updated_at, done_by, done_at } } }. Item keys and their owners are defined in src/lib/onboardingChecklist.js."
     }
   },
   "required": [
