@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, ExternalLink, Printer, ShieldAlert, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, ExternalLink, FileDown, Printer, ShieldAlert, TriangleAlert } from 'lucide-react';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { db } from '@/api/apiClient';
 import { isSuperAdmin, startImpersonation } from '@/lib/tenantContext';
@@ -10,6 +10,7 @@ import {
   itemState, onboardingProgress, withItemUpdate,
 } from '@/lib/onboardingChecklist';
 import PageHeader from '@/components/ui/PageHeader';
+import { generateOnboardingChecklistPdf } from '@/lib/onboardingChecklistPdf';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/use-toast';
@@ -90,10 +91,14 @@ export default function CompanyOnboarding() {
 
   const openScreen = (path) => {
     if (path === 'super-admin') { navigate('/super-admin/dashboard'); return; }
-    // Same hard redirect the dashboard's "Log into Instance" uses, so the nav
-    // remounts against the company being set up.
+    // Opens in a new tab so the checklist stays put. The session (and its
+    // impersonation) is shared across tabs, so the new tab loads fresh inside
+    // the company being set up; this page keeps working, since it reads and
+    // writes the Company record, which isn't tenant-scoped.
     startImpersonation(company.id);
-    window.location.href = path;
+    const tab = window.open(path, '_blank');
+    if (tab) tab.opener = null;
+    else toast({ title: 'Allow pop-ups to open screens in a new tab', description: 'Your browser blocked the new tab.', variant: 'destructive' });
   };
 
   if (loading) return <div className="p-6"><div className="h-96 bg-muted rounded-xl animate-pulse" /></div>;
@@ -154,6 +159,20 @@ export default function CompanyOnboarding() {
               {OWNER_FILTERS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
             </select>
             <Button variant="outline" size="sm" className="gap-1.5" onClick={() => window.print()}><Printer className="w-4 h-4" />Print</Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              onClick={() => {
+                try {
+                  generateOnboardingChecklistPdf({ company, visible, filterLabel: filter === 'all' ? '' : ownerFilter?.label });
+                } catch (e) {
+                  toast({ title: 'Could not make the PDF', description: e.message, variant: 'destructive' });
+                }
+              }}
+            >
+              <FileDown className="w-4 h-4" />Export PDF
+            </Button>
           </div>
         </div>
         <div className="h-2 rounded-full bg-muted overflow-hidden">
@@ -186,7 +205,7 @@ export default function CompanyOnboarding() {
                 const st = itemState(company, item.key);
                 const draft = notesDraft[item.key];
                 return (
-                  <div key={item.key} className="p-4 grid gap-3 md:grid-cols-[1fr_220px]" data-onboarding-item={item.key}>
+                  <div key={item.key} className="p-4 grid gap-3 md:grid-cols-[1fr_220px] print:grid-cols-[1fr_160px] print:py-2 break-inside-avoid" data-onboarding-item={item.key}>
                     <div className="space-y-1.5 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className={`font-medium ${st.status === 'na' ? 'line-through text-muted-foreground' : ''}`}>{item.label}</span>
@@ -213,18 +232,23 @@ export default function CompanyOnboarding() {
                         }}
                         placeholder="Notes"
                         rows={1}
-                        className="min-h-[36px] text-sm"
+                        className="min-h-[36px] text-sm print:hidden"
                       />
+                      {st.notes && <p className="hidden print:block text-xs"><span className="font-medium">Notes:</span> {st.notes}</p>}
                     </div>
                     <div className="space-y-2">
                       <select
                         value={st.status}
                         onChange={(e) => saveItem(item.key, { status: e.target.value })}
-                        className={`w-full h-9 rounded-md border border-input bg-background px-2 text-sm font-medium ${STATUS_TONE[st.status] || ''}`}
+                        className={`w-full h-9 rounded-md border border-input bg-background px-2 text-sm font-medium print:hidden ${STATUS_TONE[st.status] || ''}`}
                         aria-label={`Status of ${item.label}`}
                       >
                         {STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                       </select>
+                      <p className="hidden print:flex items-center gap-1.5 text-sm font-semibold">
+                        <span className="inline-flex items-center justify-center w-4 h-4 border border-current rounded-sm text-[11px] leading-none">{st.status === 'done' ? '✓' : st.status === 'na' ? '–' : ''}</span>
+                        {STATUS_OPTIONS.find((o) => o.value === st.status)?.label || 'Not started'}
+                      </p>
                       {st.status === 'done' && st.done_at && (
                         <p className="text-xs text-muted-foreground">Done {fmtDate(st.done_at)}{st.done_by ? ` by ${st.done_by}` : ''}</p>
                       )}
