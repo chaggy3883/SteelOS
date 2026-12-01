@@ -167,7 +167,7 @@ export function buildBidInternalBreakdown(input) {
       key: 'line_items',
       title: 'Cost Breakdown — Line Items',
       type: 'lines',
-      preRows: [pct('Default Markup % (pre-fills new lines only)', bid?.markup_percentage, 'markup_percentage')],
+      preRows: [pct('Default Markup % (fills every line; lines editable)', bid?.markup_percentage, 'markup_percentage')],
       rows: lineRows,
       subtotal: {
         label: 'Subtotal',

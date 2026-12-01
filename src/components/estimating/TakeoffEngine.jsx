@@ -183,11 +183,15 @@ const TakeoffEngine = forwardRef(function TakeoffEngine({ bid, onSaved, onOpenFu
   const [metalDeckSquares, setMetalDeckSquares] = useState(bid?.metal_deck_squares ?? '');
   const [steelJoistPieces, setSteelJoistPieces] = useState(bid?.steel_joist_pieces ?? '');
   const [steelJoistTons, setSteelJoistTons] = useState(bid?.steel_joist_tons ?? '');
-  // bid.markup_percentage is no longer the bid-wide markup itself — each
-  // line item owns its own markup % now. This only pre-fills that per-line
-  // field for a new/never-saved line (see loadLines); it has no effect on
-  // totals directly.
-  const [markupPct, setMarkupPct] = useState(bid?.markup_percentage ?? 0);
+  // Default Markup %: blank until someone types one. Typing it fills every
+  // line item's own Markup % with that number; each line can still be
+  // changed afterwards (totals always come from the lines). 0/empty from
+  // before this worked this way reads as blank.
+  const defaultMarkupFromBid = (b) => {
+    const n = parseFloat(b?.markup_percentage);
+    return Number.isFinite(n) && n !== 0 ? n : '';
+  };
+  const [markupPct, setMarkupPct] = useState(() => defaultMarkupFromBid(bid));
   // $/hr the LEED surcharge is priced at — see resolveLeedHourlyRate in
   // bidWorksheetCalc.js. Starts from the bid's own snapshot (or the $50
   // fallback) and is re-resolved against the company's configured rate once
@@ -345,7 +349,7 @@ const TakeoffEngine = forwardRef(function TakeoffEngine({ bid, onSaved, onOpenFu
     setMetalDeckSquares(bid?.metal_deck_squares ?? '');
     setSteelJoistPieces(bid?.steel_joist_pieces ?? '');
     setSteelJoistTons(bid?.steel_joist_tons ?? '');
-    setMarkupPct(bid?.markup_percentage ?? 0);
+    setMarkupPct(defaultMarkupFromBid(bid));
   }, [bid?.id]);
 
   // Scope Text saved on its own tab: follow it here unless this screen has
@@ -644,7 +648,15 @@ const TakeoffEngine = forwardRef(function TakeoffEngine({ bid, onSaved, onOpenFu
   const updateBondEnabled = (checked) => { setBondEnabled(checked); setDirty(true); };
   const updateProcorePayEnabled = (checked) => { setProcorePayEnabled(checked); setDirty(true); };
   const updateTexturaEnabled = (checked) => { setTexturaEnabled(checked); setDirty(true); };
-  const updateMarkupPct = (value) => { setMarkupPct(value); setDirty(true); };
+  // Typing a default fills every line's Markup % (clearing it leaves the
+  // lines as they are). Lines stay individually editable after.
+  const updateMarkupPct = (value) => {
+    setMarkupPct(value);
+    if (value !== '' && Number.isFinite(value)) {
+      setLines((prev) => Object.fromEntries(Object.entries(prev).map(([key, line]) => [key, { ...line, markup_percentage: value }])));
+    }
+    setDirty(true);
+  };
 
   // Every total below comes from bidWorksheetCalc.js's computeWorksheetTotals
   // (shared with the Full Breakdown PDF/Excel export). Each line item carries
@@ -744,7 +756,7 @@ const TakeoffEngine = forwardRef(function TakeoffEngine({ bid, onSaved, onOpenFu
         metal_deck_squares: metalDeckSquares === '' ? null : parseFloat(metalDeckSquares),
         steel_joist_pieces: steelJoistPieces === '' ? null : parseFloat(steelJoistPieces),
         steel_joist_tons: steelJoistTons === '' ? null : parseFloat(steelJoistTons),
-        markup_percentage: parseFloat(markupPct) || 0,
+        markup_percentage: markupPct === '' ? null : (parseFloat(markupPct) || 0),
         insurance_override: parseFloat(overrides.insurance) || null,
         insurance_enabled: insuranceEnabled,
         insurance_general_liability: parseFloat(insuranceInputs.general_liability) || null,
@@ -875,13 +887,15 @@ const TakeoffEngine = forwardRef(function TakeoffEngine({ bid, onSaved, onOpenFu
         <div className="flex flex-wrap items-end justify-between gap-3 mb-4">
           <h4 className="font-semibold">Cost Breakdown — Line Items</h4>
           <div>
-            <Label className="text-xs whitespace-nowrap">Default Markup % <span className="font-normal text-muted-foreground">(pre-fills new lines only)</span></Label>
+            <Label className="text-xs whitespace-nowrap" htmlFor="default-markup-pct">Default Markup % <span className="font-normal text-muted-foreground">(fills every line — each line can still be changed)</span></Label>
             <div className="relative w-24 mt-1">
               <Input
                 type="number"
                 min="0"
                 step="0.01"
+                id="default-markup-pct"
                 value={markupPct}
+                placeholder="—"
                 onChange={(e) => updateMarkupPct(e.target.value === '' ? '' : parseFloat(e.target.value) || 0)}
                 className="h-8 text-sm pr-5"
               />
@@ -1262,8 +1276,8 @@ const TakeoffEngine = forwardRef(function TakeoffEngine({ bid, onSaved, onOpenFu
               Profit Markup
               {/* Read-only — the dollar-weighted average of each line item's
                   own Markup % in the table above, not a separately settable
-                  value. Edit markup per line up there; "Default Markup %"
-                  only pre-fills new lines. */}
+                  value. "Default Markup %" fills every line; each line can
+                  then be edited on its own. */}
               <span className="text-xs font-mono text-muted-foreground">(avg {averageMarkupPct.toLocaleString(undefined, { maximumFractionDigits: 2 })}%)</span>
             </span>
             <span className="font-mono">${markupAmount.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
