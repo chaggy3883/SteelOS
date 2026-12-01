@@ -26,6 +26,7 @@ const emptyCompanyForm = () => ({
   aisc_certification: '', phone: '', email: '', website: '',
   aisc_certified: false, aisc_badge_url: '', proposal_validity_days: 7, terms_last_updated_date: '',
   bid_pricing_hold_days: DEFAULT_BID_PRICING_HOLD_DAYS,
+  home_tax_county: '', home_tax_state: '', home_tax_rate_pct: '',
 });
 
 // Per-user preference — stored on the User/employees record (see
@@ -142,6 +143,9 @@ export default function Settings() {
         proposal_validity_days: row?.proposal_validity_days || 7,
         terms_last_updated_date: row?.terms_last_updated_date || '',
         bid_pricing_hold_days: row?.bid_pricing_hold_days || DEFAULT_BID_PRICING_HOLD_DAYS,
+        home_tax_county: row?.home_tax_county || '',
+        home_tax_state: row?.home_tax_state || '',
+        home_tax_rate_pct: row?.home_tax_rate ? (Number(row.home_tax_rate) * 100).toFixed(2) : '',
       });
     } finally {
       setLoadingCompany(false);
@@ -200,8 +204,13 @@ export default function Settings() {
     try {
       const holdDays = Number(companyForm.bid_pricing_hold_days);
       const validityDays = Number(companyForm.proposal_validity_days);
+      const { home_tax_rate_pct: homeTaxPct, ...formFields } = companyForm;
+      const homeRate = Number(homeTaxPct);
       const payload = {
-        ...companyForm,
+        ...formFields,
+        home_tax_county: String(formFields.home_tax_county || '').trim(),
+        home_tax_state: String(formFields.home_tax_state || '').trim(),
+        home_tax_rate: homeTaxPct !== '' && Number.isFinite(homeRate) && homeRate > 0 ? Math.round(homeRate * 100) / 10000 : null,
         bid_pricing_hold_days: Number.isFinite(holdDays) && holdDays > 0 ? holdDays : DEFAULT_BID_PRICING_HOLD_DAYS,
         proposal_validity_days: Number.isFinite(validityDays) && validityDays > 0 ? validityDays : 7,
       };
@@ -310,6 +319,25 @@ export default function Settings() {
                 <div>
                   <Label>Zip</Label>
                   <Input value={companyForm.zip} onChange={e => updateCompanyField('zip', e.target.value)} placeholder="45840" className="mt-1" />
+                </div>
+              </div>
+            </div>
+
+            <div className="steel-card p-6" data-home-tax>
+              <h3 className="font-semibold mb-1">Home County Sales Tax</h3>
+              <p className="text-xs text-muted-foreground mb-4">From the company basic information file. A taxed bid in this state whose ZIP has no tax zone yet (Admin → Tax Zone Lookup) uses this rate, and Joist &amp; Deck starts at it.</p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <Label>County</Label>
+                  <Input value={companyForm.home_tax_county} onChange={e => updateCompanyField('home_tax_county', e.target.value)} placeholder="Hancock" className="mt-1" aria-label="Home tax county" />
+                </div>
+                <div>
+                  <Label>State</Label>
+                  <Input value={companyForm.home_tax_state} onChange={e => updateCompanyField('home_tax_state', e.target.value)} placeholder="OH" className="mt-1" aria-label="Home tax state" />
+                </div>
+                <div>
+                  <Label>Rate (%)</Label>
+                  <Input type="number" step="0.01" min="0" value={companyForm.home_tax_rate_pct} onChange={e => updateCompanyField('home_tax_rate_pct', e.target.value)} placeholder="6.75" className="mt-1" aria-label="Home tax rate" />
                 </div>
               </div>
             </div>

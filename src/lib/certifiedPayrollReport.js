@@ -1,4 +1,4 @@
-// Shapes a WH-347-style certified payroll report from Hancock's own locked
+// Shapes a WH-347-style certified payroll report from the company's own locked
 // PayrollRun data — pure function, no db/api imports, same style as
 // payrollEngine.js. Every dollar figure traces back to the exact rows a
 // locked run already produced; this module only re-slices them per project

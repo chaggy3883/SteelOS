@@ -6,9 +6,12 @@
 // folder dropdown, and global search.
 
 import { db } from '@/api/apiClient';
+import { getEffectiveCompany } from '@/lib/tenantContext';
 
-// The standard job folders, in order, with the document type a file
-// dropped there is given (used by search / older document screens).
+// The SteelOS stock job folders, in order, with the document type a file
+// dropped there is given (used by search / older document screens). A
+// company can change its own list (Company.standard_project_folders, Admin →
+// Project Folders); null there means this stock list.
 export const BASE_PROJECT_FOLDERS = [
   { name: 'Billings', document_type: 'accounting' },
   { name: 'Certified Payroll', document_type: 'accounting' },
@@ -30,6 +33,17 @@ export const BASE_PROJECT_FOLDERS = [
   { name: 'Submittals', document_type: 'submittal' },
 ];
 
+// The standard folders for a company: its own list, else stock.
+export const standardFoldersFor = (company) => (
+  Array.isArray(company?.standard_project_folders) && company.standard_project_folders.length
+    ? company.standard_project_folders
+    : BASE_PROJECT_FOLDERS
+);
+
+// The current company's list, remembered from the last ensureBaseFolders()
+// so documentTypeFor() (synchronous) can map its folder types too.
+let currentStandardFolders = BASE_PROJECT_FOLDERS;
+
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|heic|heif|tiff?|svg)$/i;
 export const isImageName = (name) => IMAGE_RE.test(String(name || ''));
 
@@ -39,7 +53,7 @@ export function documentTypeFor(fileName, folder, foldersById) {
   if (isImageName(fileName)) return 'photo';
   let f = folder;
   for (let i = 0; f && i < 20; i += 1) {
-    const base = BASE_PROJECT_FOLDERS.find((b) => b.name === f.name && f.is_base);
+    const base = f.is_base && (currentStandardFolders.find((b) => b.name === f.name) || BASE_PROJECT_FOLDERS.find((b) => b.name === f.name));
     if (base) return base.document_type;
     f = f.parent_id ? foldersById.get(f.parent_id) : null;
   }
@@ -88,9 +102,13 @@ export function ensureBaseFolders(projectId) {
   if (!projectId) return Promise.resolve([]);
   if (ensuring.has(projectId)) return ensuring.get(projectId);
   const run = (async () => {
-    const existing = await db.entities.ProjectFolder.filter({ project_id: projectId }, 'name', 10000);
+    const [existing, company] = await Promise.all([
+      db.entities.ProjectFolder.filter({ project_id: projectId }, 'name', 10000),
+      getEffectiveCompany().catch(() => null),
+    ]);
+    currentStandardFolders = standardFoldersFor(company);
     const haveBase = new Set(existing.filter((f) => !f.parent_id).map((f) => f.name));
-    const missing = BASE_PROJECT_FOLDERS.filter((b) => !haveBase.has(b.name));
+    const missing = currentStandardFolders.filter((b) => !haveBase.has(b.name));
     if (!missing.length) return existing;
     const made = await db.entities.ProjectFolder.bulkCreate(
       missing.map((b) => ({ project_id: projectId, name: b.name, parent_id: null, is_base: true })),

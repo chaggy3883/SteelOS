@@ -713,7 +713,7 @@ export default function ExecutiveAnalytics() {
         <div className="p-5 pb-3">
           <SectionHeader
             icon={Landmark} title="Quarterly Tax Exposure Grid"
-            subtitle="Hancock County structural tax vs. Joist & Deck jobsite tax overrides, by billing quarter, across all bids."
+            subtitle="Structural steel tax vs. Joist & Deck jobsite tax overrides, by billing quarter, across all bids."
             onExport={handleExportTaxExposure}
             onExportExcel={handleExportTaxExposureExcel}
             detailPath="/estimating" navigate={navigate}
@@ -724,7 +724,7 @@ export default function ExecutiveAnalytics() {
             <thead>
               <tr className="border-b border-border bg-muted/50 text-xs text-muted-foreground uppercase tracking-wide">
                 <th className="text-left py-3 px-5">Quarter</th>
-                <th className="text-right py-3 px-5">Hancock County Tax</th>
+                <th className="text-right py-3 px-5">Structural Steel Tax</th>
                 <th className="text-right py-3 px-5">Joist &amp; Deck Tax</th>
                 <th className="text-right py-3 px-5">Total</th>
               </tr>
@@ -735,9 +735,9 @@ export default function ExecutiveAnalytics() {
               ) : taxRows.map((row) => (
                 <tr key={row.quarter} onClick={() => navigate('/estimating')} className="border-b border-border/50 hover:bg-muted/50 cursor-pointer">
                   <td className="py-3 px-5 font-medium">{row.quarter}</td>
-                  <td className="py-3 px-5 text-right font-mono">{fmtMoney(row.hancockCountyTax)}</td>
+                  <td className="py-3 px-5 text-right font-mono">{fmtMoney(row.structuralTax)}</td>
                   <td className="py-3 px-5 text-right font-mono">{fmtMoney(row.joistDeckTax)}</td>
-                  <td className="py-3 px-5 text-right font-mono font-semibold">{fmtMoney(row.hancockCountyTax + row.joistDeckTax)}</td>
+                  <td className="py-3 px-5 text-right font-mono font-semibold">{fmtMoney(row.structuralTax + row.joistDeckTax)}</td>
                 </tr>
               ))}
             </tbody>

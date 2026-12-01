@@ -1,8 +1,35 @@
 import { db } from '@/api/apiClient';
-
-export const HANCOCK_COUNTY_TAX_RATE = 0.0675;
+import { getEffectiveCompany } from '@/lib/tenantContext';
 
 const OHIO_NAMES = ['ohio', 'oh'];
+
+const US_STATES = {
+  al: 'alabama', ak: 'alaska', az: 'arizona', ar: 'arkansas', ca: 'california', co: 'colorado', ct: 'connecticut',
+  de: 'delaware', dc: 'district of columbia', fl: 'florida', ga: 'georgia', hi: 'hawaii', id: 'idaho', il: 'illinois',
+  in: 'indiana', ia: 'iowa', ks: 'kansas', ky: 'kentucky', la: 'louisiana', me: 'maine', md: 'maryland',
+  ma: 'massachusetts', mi: 'michigan', mn: 'minnesota', ms: 'mississippi', mo: 'missouri', mt: 'montana',
+  ne: 'nebraska', nv: 'nevada', nh: 'new hampshire', nj: 'new jersey', nm: 'new mexico', ny: 'new york',
+  nc: 'north carolina', nd: 'north dakota', oh: 'ohio', ok: 'oklahoma', or: 'oregon', pa: 'pennsylvania',
+  ri: 'rhode island', sc: 'south carolina', sd: 'south dakota', tn: 'tennessee', tx: 'texas', ut: 'utah',
+  vt: 'vermont', va: 'virginia', wa: 'washington', wv: 'west virginia', wi: 'wisconsin', wy: 'wyoming',
+};
+// 'OH' / 'Ohio' / ' ohio ' -> 'ohio' (unknown text is just lower-cased).
+export const normalizeState = (value) => {
+  const v = String(value || '').trim().toLowerCase();
+  return US_STATES[v] || v;
+};
+
+// A company's home-county sales tax, set in Settings > Company from the
+// company basic information file: { county, state, rate (fraction) }, or
+// null when it hasn't been set. Used when a taxed job in the company's home
+// state has no jurisdiction row yet.
+export function homeTaxFor(company) {
+  const rate = Number(company?.home_tax_rate);
+  if (!company?.home_tax_state || !Number.isFinite(rate) || rate <= 0) return null;
+  return { county: String(company.home_tax_county || '').trim(), state: company.home_tax_state, rate };
+}
+
+export const homeTaxLabel = (home) => (home?.county ? `${home.county} County Tax` : 'Sales Tax');
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
@@ -61,9 +88,9 @@ export function buildTaxRateInput(source) {
 // 1. Explicit tax_exempt flag — always 0%, regardless of jurisdiction data.
 // 2. A currently-effective TaxRate row for the job's ZIP/address (the real
 //    jurisdiction table, built via Admin > Tax Zone Lookup).
-// 3. The legacy Ohio hardcoded fallback — only when no jurisdiction row
-//    exists yet for that ZIP, so bids in already-populated ZIPs aren't
-//    silently pulled back onto the flat Hancock County rate.
+// 3. The company's home-county rate (Company.home_tax_*) for a job in the
+//    company's home state — only when no jurisdiction row exists yet for
+//    that ZIP, so bids in already-populated ZIPs aren't pulled back onto it.
 // 4. Whatever was manually typed into tax_rate (every other state, or Ohio
 //    with tax disabled).
 // Async because step 2 needs to query the TaxRate entity — every call site
@@ -83,10 +110,9 @@ export async function computeEffectiveTaxRate({ zip_code, street_address, state,
     };
   }
 
-  const stateName = String(state || job_state || '').trim().toLowerCase();
-  const isOhioOverride = !!tax_enabled && OHIO_NAMES.includes(stateName);
-  if (isOhioOverride) {
-    return { rate: HANCOCK_COUNTY_TAX_RATE, source: 'ohio_hardcoded_fallback', effective_date: null, tax_zone_id: null };
+  const home = tax_enabled ? homeTaxFor(await getEffectiveCompany().catch(() => null)) : null;
+  if (home && normalizeState(state || job_state) && normalizeState(state || job_state) === normalizeState(home.state)) {
+    return { rate: home.rate, source: 'home_county_fallback', effective_date: null, tax_zone_id: null };
   }
 
   return { rate: Number(tax_rate || 0), source: 'manual_entry', effective_date: null, tax_zone_id: null };
@@ -128,7 +154,10 @@ export async function getTaxDisplayLabel(input) {
     } catch (e) {}
     return 'Jurisdiction Tax';
   }
-  if (source === 'ohio_hardcoded_fallback') return 'Hancock County Tax';
+  // Legacy bids (saved before tax_rate_source) are labeled 'ohio_hardcoded_fallback'.
+  if (source === 'home_county_fallback' || source === 'ohio_hardcoded_fallback') {
+    return homeTaxLabel(homeTaxFor(await getEffectiveCompany().catch(() => null)));
+  }
   return 'Sales Tax';
 }
 
@@ -137,10 +166,10 @@ export async function getTaxDisplayLabel(input) {
 // always wins. Absent that override, it must start in sync with the SAME
 // resolved rate the caller already computed for structural tax (jurisdiction
 // table / manual entry / snapshotted bid.tax_rate, whichever that caller
-// uses) — resolvedBaseTaxRate carries that value in. HANCOCK_COUNTY_TAX_RATE
-// is only the last-resort fallback if a caller has no resolved rate at all.
+// uses) — resolvedBaseTaxRate carries that value in. 0 when a caller has no
+// resolved rate at all.
 export function getJoistDeckTaxRate(bid, resolvedBaseTaxRate) {
-  return Number(bid?.joist_deck_tax_rate ?? resolvedBaseTaxRate ?? HANCOCK_COUNTY_TAX_RATE);
+  return Number(bid?.joist_deck_tax_rate ?? resolvedBaseTaxRate ?? 0);
 }
 
 // Sanitizes free-typed text toward the TAX_RATE_PATTERN shape: digits and a

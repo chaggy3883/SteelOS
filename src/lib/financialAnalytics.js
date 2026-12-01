@@ -41,8 +41,8 @@ export async function computeQuarterlyTaxExposure(bids) {
 
   const byQuarter = {};
   rows.forEach(({ quarter, structuralTaxAmount, joistDeckTaxAmount }) => {
-    if (!byQuarter[quarter]) byQuarter[quarter] = { quarter, hancockCountyTax: 0, joistDeckTax: 0 };
-    byQuarter[quarter].hancockCountyTax += structuralTaxAmount;
+    if (!byQuarter[quarter]) byQuarter[quarter] = { quarter, structuralTax: 0, joistDeckTax: 0 };
+    byQuarter[quarter].structuralTax += structuralTaxAmount;
     byQuarter[quarter].joistDeckTax += joistDeckTaxAmount;
   });
 

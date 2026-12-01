@@ -13,7 +13,8 @@ import PageHeader from '@/components/ui/PageHeader';
 import { useToast } from '@/components/ui/use-toast';
 import LogoUploader from '@/components/admin/LogoUploader';
 import LoginSlideshowManager from '@/components/admin/LoginSlideshowManager';
-import { onboardingProgress } from '@/lib/onboardingChecklist';
+import { onboardingProgress, recordPlanChange } from '@/lib/onboardingChecklist';
+import { loadStockSetup } from '@/lib/stockSetup';
 import { ShieldAlert, LogIn, LogOut, Plus, Webhook, Building2, AlertTriangle, Cpu, Sparkles, Users, Clock, ListChecks } from 'lucide-react';
 
 const SUBSCRIPTION_STATUSES = ['Active', 'Past_Due', 'Inactive'];
@@ -167,10 +168,16 @@ export default function SuperAdminDashboard() {
   };
 
   const handlePlanChange = async (company, plan) => {
-    const updated = await db.entities.Company.update(company.id, { subscription_plan: plan });
+    // An upgrade adds the new plan's items to the onboarding checklist,
+    // flagged "Added with upgrade"; a downgrade just hides the ones it drops.
+    const { onboarding, gained } = recordPlanChange(company, { ...company, subscription_plan: plan }, plan);
+    const updated = await db.entities.Company.update(company.id, { subscription_plan: plan, ...(gained.length ? { onboarding } : {}) });
     setTenants((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
     await loadTenants();
-    toast({ title: `${updated.name} plan set to ${plan.replace(/_/g, ' ')}` });
+    toast({
+      title: `${updated.name} plan set to ${PLAN_LABELS[plan] || plan.replace(/_/g, ' ')}`,
+      description: gained.length ? `${gained.length} item${gained.length === 1 ? '' : 's'} added to their onboarding checklist.` : undefined,
+    });
   };
 
   // Super-Admin Logo Master Controller — this page is already 100%
@@ -196,10 +203,18 @@ export default function SuperAdminDashboard() {
         brand_color_hex: '#2563eb',
         is_active: true,
       });
-      setTenants((prev) => [created, ...prev]);
+      // Every new company starts with the SteelOS stock setup (stockSetup.js).
+      let stockNote = '';
+      try {
+        await loadStockSetup(created.id);
+        stockNote = 'Stock setup loaded.';
+      } catch (e) {
+        stockNote = 'Stock setup not loaded — use the onboarding checklist to load it.';
+      }
+      await loadTenants();
       setShowTenantForm(false);
       setTenantForm(emptyTenantForm());
-      toast({ title: `${created.name} provisioned` });
+      toast({ title: `${created.name} provisioned`, description: stockNote });
     } catch (e) {
       toast({ title: 'Unable to create tenant', variant: 'destructive' });
     } finally {

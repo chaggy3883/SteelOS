@@ -1,9 +1,10 @@
 import { jsPDF } from 'jspdf';
 import { PDF_MARGIN_MM, PDF_PAGE_FORMAT } from '@/lib/pdfLayout';
 import { downloadPdfBlob } from '@/lib/pdfDownload';
+import { PACK_LABELS } from '@/lib/modulePacks';
 import {
   ONBOARDING_SECTIONS, OWNER_LABELS, KIND_LABELS, STATUS_OPTIONS,
-  itemState, onboardingProgress,
+  itemState, onboardingProgress, itemInPlan, addedByUpgrade,
 } from '@/lib/onboardingChecklist';
 
 const STATUS_LABEL = Object.fromEntries(STATUS_OPTIONS.map((o) => [o.value, o.label]));
@@ -48,9 +49,9 @@ export function generateOnboardingChecklistPdf({ company, visible = () => true, 
   doc.setFontSize(9);
   const started = company?.onboarding?.started_at ? `Started ${fmtDate(company.onboarding.started_at)}` : 'Not started yet';
   doc.text(`${progress.done} of ${progress.total} done (${progress.pct}%)  •  ${started}  •  Printed ${today}`, marginX, 31);
-  if (filterLabel) doc.text(`Showing: ${filterLabel}`, marginX, 36);
+  doc.text(`Plan: ${PACK_LABELS[company?.subscription_plan] || 'All modules (legacy plan)'}${filterLabel ? `  •  Showing: ${filterLabel}` : ''}`, marginX, 36);
   // Progress bar
-  const barY = filterLabel ? 39 : 34;
+  const barY = 39;
   doc.setDrawColor(180);
   doc.setFillColor(235, 235, 235);
   doc.rect(marginX, barY, maxWidth, 2.5, 'F');
@@ -59,9 +60,10 @@ export function generateOnboardingChecklistPdf({ company, visible = () => true, 
   let y = barY + 10;
 
   ONBOARDING_SECTIONS.forEach((section) => {
-    const items = section.items.filter(visible);
+    const inPlan = section.items.filter((i) => itemInPlan(company, i));
+    const items = inPlan.filter(visible);
     if (!items.length) return;
-    const doneCount = section.items.filter((i) => itemState(company, i.key).status === 'done').length;
+    const doneCount = inPlan.filter((i) => itemState(company, i.key).status === 'done').length;
     y = ensureRoom(y, 20);
     doc.setFillColor(240, 242, 245);
     doc.rect(marginX, y - 4.5, maxWidth, 7, 'F');
@@ -70,14 +72,16 @@ export function generateOnboardingChecklistPdf({ company, visible = () => true, 
     doc.text(section.title, marginX + 2, y);
     doc.setFont(undefined, 'normal');
     doc.setFontSize(8);
-    doc.text(`${doneCount}/${section.items.length} done`, pageWidth - marginX - 2, y, { align: 'right' });
+    doc.text(`${doneCount}/${inPlan.length} done`, pageWidth - marginX - 2, y, { align: 'right' });
     y += 8;
 
     items.forEach((item) => {
       const st = itemState(company, item.key);
       doc.setFontSize(8);
       const howLines = doc.splitTextToSize(item.how || '', textWidth);
+      const upgrade = addedByUpgrade(company, item.key);
       const extra = [
+        upgrade ? { text: `Added with the upgrade to ${PACK_LABELS[upgrade.plan] || upgrade.plan} on ${fmtDate(upgrade.at)}` } : null,
         item.provides ? { text: `Get from the customer: ${item.provides}` } : null,
         item.codeWork ? { text: `Needs code work first: ${item.codeWork}`, warn: true } : null,
         st.notes ? { text: `Notes: ${st.notes}` } : null,

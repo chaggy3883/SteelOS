@@ -1,3 +1,5 @@
+import { hasModule } from '@/lib/moduleEntitlement';
+
 // The SteelOS onboarding checklist: everything that's company-specific when
 // a new customer comes on board, who owns it, and where in the app it's done.
 // Progress is stored on the Company record itself (Company.onboarding), which
@@ -12,13 +14,20 @@
 //   either         SteelOS or the company admin, whichever the customer prefers
 // kind — what gets loaded:
 //   custom         built for this company
-//   stock          SteelOS's standard version
-//   stock_edit     SteelOS's standard version, which the company can change
+//   stock          what SteelOS already has, kept as-is (nothing to build —
+//                  just check it's there and shows their logo/name)
+//   stock_edit     what SteelOS already has, which the company can change
 //   company        the company's own data or settings
 // path — the screen it's done on (opened inside the company's instance).
 //   'super-admin' means the Super Admin dashboard itself (no impersonation).
-// codeWork — Hancock-only in code today: this item can't be fully set up for
-//   another company until that part is made a per-company setting.
+// action — a button that does the step from the checklist ('stock_setup').
+// modules — the plan modules the item needs (hasModule keys; all must be in
+//   the company's plan). A section's modules apply to all its items. Items
+//   outside the plan aren't shown or counted; when the plan is upgraded they
+//   appear, flagged "Added with upgrade" (Company.onboarding.added_by_upgrade,
+//   written by the Super Admin dashboard's plan change — recordPlanChange).
+// codeWork — this item can't be fully set up for another company until that
+//   part of the software is built.
 
 export const OWNER_LABELS = {
   steelos: 'SteelOS team',
@@ -30,8 +39,8 @@ export const OWNER_LABELS = {
 
 export const KIND_LABELS = {
   custom: 'Custom',
-  stock: 'Stock',
-  stock_edit: 'Stock, editable',
+  stock: 'Stock — keep as-is',
+  stock_edit: 'Stock — they can edit',
   company: 'Company data',
 };
 
@@ -51,14 +60,20 @@ export const ONBOARDING_SECTIONS = [
         key: 'basic_info',
         label: 'Company basic information file',
         owner: 'steelos', kind: 'company', path: '/settings?tab=company',
-        how: 'Fill this out with the customer at kickoff: legal name, address, phone, main contacts, the states/counties they bid in (sales tax), their payroll system, and the software they use today. Tax zones and the payroll integration are set up from it.',
-        provides: 'Company details, tax jurisdictions, payroll provider',
+        how: 'Fill this out with the customer at kickoff: legal name, address, phone, main contacts, home county sales tax, the states/counties they bid in, their payroll system, and the software they use today. Enter the company details and home county sales tax on Settings → Company; tax zones and the payroll integration are set up from it.',
+        provides: 'Company details, home county tax rate, tax jurisdictions, payroll provider',
       },
       {
         key: 'module_pack',
         label: 'Module pack for their subscription',
         owner: 'steelos', kind: 'company', path: 'super-admin',
         how: 'On the Super Admin dashboard, set the plan (Shop Fab, Full Fabrication, Erection Only or Enterprise Connect) and the extra modules they bought.',
+      },
+      {
+        key: 'stock_setup',
+        label: 'Load the SteelOS stock setup',
+        owner: 'steelos', kind: 'stock', path: null, action: 'stock_setup',
+        how: 'Gives the company everything SteelOS already has, as-is: stock forms and reports, project folders, Project Handoff checklist, shop stations, BID Worksheet categories and markups, material catalog, roles, and the stock equipment service schedules. New companies get this automatically when created; press the button to load anything missing.',
       },
       {
         key: 'devices',
@@ -83,7 +98,7 @@ export const ONBOARDING_SECTIONS = [
         key: 'logo_branding',
         label: 'Logo and branding',
         owner: 'steelos', kind: 'custom', path: '/admin?tab=branding',
-        how: 'Upload their logo (also on the Super Admin dashboard row) and set the company name, colors and contact details.',
+        how: 'Upload their logo (also on the Super Admin dashboard row) and set the company name, colors and contact details. Every stock form picks these up.',
         provides: 'Logo file (PNG or SVG), brand colors',
       },
       {
@@ -96,6 +111,7 @@ export const ONBOARDING_SECTIONS = [
       },
       {
         key: 'bol',
+        modules: ['/shipping'],
         label: 'Bill of lading',
         owner: 'steelos', kind: 'custom', path: '/admin?tab=letterhead',
         how: 'Build their BOL to match the one they use today.',
@@ -105,32 +121,40 @@ export const ONBOARDING_SECTIONS = [
         key: 'internal_docs',
         label: 'Internal documents (internal breakdown, reports)',
         owner: 'steelos', kind: 'stock', path: '/admin?tab=letterhead',
-        how: 'Stock layout. Just check that their logo shows.',
+        how: 'Stock — keep the SteelOS layout. Just check their logo shows.',
       },
       {
         key: 'certified_payroll',
+        modules: ['/certified-payroll'],
         label: 'Certified payroll (WH-347)',
         owner: 'steelos', kind: 'stock', path: '/certified-payroll',
-        how: 'Add their logo. Ask whether they do prevailing-wage work and need a particular format.',
-        codeWork: 'The reports tab is labeled "Hancock Reports" and follows Hancock\'s format.',
+        how: 'Stock — keep the SteelOS WH-347 format (Certified Payroll → Our Reports). Just check their logo shows.',
       },
       {
         key: 'stock_forms',
-        label: 'Turnover review, scope review, customer statements, accounting reports',
+        label: 'Turnover review and scope review',
         owner: 'steelos', kind: 'stock', path: '/admin?tab=letterhead',
-        how: 'Stock forms. Check that their logo and company details show on each.',
+        how: 'Stock — keep as-is. Check that their logo and company details show on each.',
+      },
+      {
+        key: 'accounting_forms',
+        modules: ['/accounting'],
+        label: 'Customer statements and accounting reports',
+        owner: 'steelos', kind: 'stock', path: '/admin?tab=letterhead',
+        how: 'Stock — keep as-is. Check that their logo and company details show on each.',
       },
       {
         key: 'form_report_settings',
         label: 'Form & report settings',
         owner: 'steelos', kind: 'stock', path: '/admin?tab=form-report-settings',
-        how: 'Leave the stock settings unless the customer asks for a change.',
+        how: 'Stock — keep the SteelOS settings unless the customer asks for a change.',
       },
       {
         key: 'piece_labels',
+        modules: ['/shop-fabrication'],
         label: 'Piece QR labels',
         owner: 'steelos_admin', kind: 'custom', path: '/admin?tab=piece-labels',
-        how: 'Set the label stock size their printer uses and what prints on each sticker. Print a test label with them.',
+        how: 'Set the label stock size their printer uses and what prints on each sticker. Print a test label with them. The admin can change it later.',
         provides: 'Label printer model and label size',
       },
     ],
@@ -143,9 +167,8 @@ export const ONBOARDING_SECTIONS = [
         key: 'cost_codes',
         label: 'Cost codes',
         owner: 'steelos', kind: 'custom', path: '/admin/cost-codes',
-        how: 'Load their job cost codes.',
+        how: 'Load their job cost codes. The BID Worksheet categories and default markups are stock and stay as-is.',
         provides: 'Their cost code list (Excel)',
-        codeWork: 'The BID Worksheet line categories, their cost codes and default markups come from Hancock\'s estimate in code.',
       },
       {
         key: 'shop_rates',
@@ -170,12 +193,12 @@ export const ONBOARDING_SECTIONS = [
         key: 'material_catalog',
         label: 'Material catalog',
         owner: 'admin', kind: 'stock_edit', path: '/admin/material-catalog',
-        how: 'Stock catalog comes with every company. Show the admin how to add shapes, sizes and grades they carry.',
+        how: 'Stock — every company already has the SteelOS catalog. Show the admin how to add shapes, sizes and grades they carry.',
       },
       {
         key: 'spec_review',
         label: 'Spec review checklist',
-        owner: 'either', kind: 'stock_edit', path: '/settings?tab=review-checklist',
+        owner: 'either', kind: 'custom', path: '/settings?tab=review-checklist',
         how: 'Load their spec review questions, or show the admin how to upload or edit them.',
         provides: 'Their spec/front-end review checklist, if they have one',
       },
@@ -184,13 +207,13 @@ export const ONBOARDING_SECTIONS = [
   {
     key: 'shop',
     title: 'Shop',
-    fabOnly: true,
+    modules: ['/shop-fabrication'],
     items: [
       {
         key: 'shop_stations',
         label: 'Shop stations and routes',
         owner: 'steelos_admin', kind: 'stock_edit', path: '/admin?tab=shop-stations',
-        how: 'Set up their stations, the order pieces move through them, and which stations need a certification. The admin can add, change or delete them after.',
+        how: 'Starts with the six SteelOS stock stations. Adjust them to their shop: station names, the order pieces move through them, and which stations need a certification. The admin can add, change or delete them after.',
         provides: 'Their station list and normal piece route',
       },
       {
@@ -200,12 +223,25 @@ export const ONBOARDING_SECTIONS = [
         how: 'Lay out their shop floor. The admin can edit it after.',
         provides: 'Shop floor drawing or photos with dimensions',
       },
+    ],
+  },
+  {
+    key: 'field',
+    title: 'Field & equipment',
+    modules: ['/field-operations'],
+    items: [
       {
         key: 'service_schedules',
         label: 'Equipment service schedules',
         owner: 'steelos_admin', kind: 'stock_edit', path: '/admin/service-schedules',
-        how: 'Load the stock schedules. The admin can fully change them.',
-        provides: 'Equipment list',
+        how: 'Stock — loaded with the stock setup. Check they\'re there; the admin can fully change them.',
+      },
+      {
+        key: 'fleet_rigging',
+        label: 'Fleet, cranes and rigging inventory',
+        owner: 'admin', kind: 'company', path: '/field-operations',
+        how: 'The company admin enters their trucks, cranes and rigging gear so inspections and service schedules can track them. Show them Field Operations.',
+        provides: 'Equipment and rigging list',
       },
     ],
   },
@@ -216,16 +252,15 @@ export const ONBOARDING_SECTIONS = [
       {
         key: 'project_folders',
         label: 'Standard project folders',
-        owner: 'steelos_admin', kind: 'stock_edit', path: '/documents',
-        how: 'Give them the stock folder set. They can change it.',
-        codeWork: 'The folder list is Hancock\'s and is in code.',
+        owner: 'steelos_admin', kind: 'stock_edit', path: '/admin?tab=project-folders',
+        how: 'Stock — every project gets the SteelOS folder set. The admin can rename, add or remove folders on Admin → Project Folders.',
       },
       {
         key: 'turnover_meeting',
         label: 'Turnover meeting (attendees and checklist)',
         owner: 'steelos_admin', kind: 'stock_edit', path: '/admin?tab=turnover-meeting',
-        how: 'Load the stock attendees and checklist. They can change them.',
-        codeWork: 'The default turnover checklist is Hancock\'s list in code.',
+        how: 'The Project Handoff checklist is stock. Add their standard attendees; the admin can change the checklist on Admin → Turnover Meeting.',
+        provides: 'Who attends their turnover meeting',
       },
       {
         key: 'meeting_mode',
@@ -260,8 +295,9 @@ export const ONBOARDING_SECTIONS = [
       },
       {
         key: 'pto',
+        modules: ['/admin/pto-policies'],
         label: 'PTO policies',
-        owner: 'steelos', kind: 'company', path: '/admin/pto-policies',
+        owner: 'steelos', kind: 'custom', path: '/admin/pto-policies',
         how: 'Load their PTO policy.',
         provides: 'Their PTO policy',
       },
@@ -273,6 +309,7 @@ export const ONBOARDING_SECTIONS = [
       },
       {
         key: 'commissions',
+        modules: ['/sales/dashboard'],
         label: 'Sales commissions',
         owner: 'admin', kind: 'company', path: '/admin/commission-setup',
         how: 'The company admin sets commission rules and salesman rates.',
@@ -281,8 +318,7 @@ export const ONBOARDING_SECTIONS = [
         key: 'tax_zones',
         label: 'Sales tax zones',
         owner: 'steelos', kind: 'company', path: '/admin?tab=tax',
-        how: 'Set up from the jurisdictions in the company basic information file.',
-        codeWork: 'The quarterly tax exposure report is labeled and calculated as "Hancock County Tax".',
+        how: 'Set up the tax zones for the jurisdictions in the company basic information file. Jobs in their home state with no zone use the home county rate from Settings → Company.',
       },
     ],
   },
@@ -292,12 +328,14 @@ export const ONBOARDING_SECTIONS = [
     items: [
       {
         key: 'ach',
+        modules: ['/accounting'],
         label: 'ACH and bank setup',
         owner: 'admin_assist', kind: 'company', path: '/admin?tab=integrations',
         how: 'The company admin enters their own bank details. SteelOS staff never type bank or routing numbers. Help them through the screen if needed.',
       },
       {
         key: 'payroll_integration',
+        modules: ['/payroll/processing'],
         label: 'Payroll and accounting integrations',
         owner: 'admin_assist', kind: 'company', path: '/admin?tab=integrations',
         how: 'Find out which payroll and accounting systems they use (from the basic information file), then help connect them.',
@@ -332,15 +370,52 @@ export const ONBOARDING_SECTIONS = [
   },
 ];
 
-export const ALL_ONBOARDING_ITEMS = ONBOARDING_SECTIONS.flatMap((s) => s.items.map((i) => ({ ...i, section: s.key, fabOnly: !!s.fabOnly })));
+export const ALL_ONBOARDING_ITEMS = ONBOARDING_SECTIONS.flatMap((s) => s.items.map((i) => ({
+  ...i,
+  section: s.key,
+  modules: [...(s.modules || []), ...(i.modules || [])],
+})));
+const ITEM_BY_KEY = new Map(ALL_ONBOARDING_ITEMS.map((i) => [i.key, i]));
+
+// Is this item part of the company's plan? (Every module it needs is in it.)
+export const itemInPlan = (company, itemOrKey) => {
+  const item = typeof itemOrKey === 'string' ? ITEM_BY_KEY.get(itemOrKey) : ITEM_BY_KEY.get(itemOrKey?.key) || itemOrKey;
+  return (item?.modules || []).every((m) => hasModule(company, m));
+};
+
+// Keys of every item in the company's plan.
+export const planItemKeys = (company) => ALL_ONBOARDING_ITEMS.filter((i) => itemInPlan(company, i)).map((i) => i.key);
 
 export const itemState = (company, key) => company?.onboarding?.items?.[key] || { status: 'todo' };
 
-// Done / total, where "Not needed" items drop out of the total.
+// Added to the checklist by a plan upgrade (and not done yet)?
+export const addedByUpgrade = (company, key) => {
+  const added = company?.onboarding?.added_by_upgrade?.[key];
+  return added && itemState(company, key).status !== 'done' ? added : null;
+};
+
+// The Company.onboarding value after the plan changes from `before` to
+// `after` (two copies of the company): items the new plan adds are recorded
+// in added_by_upgrade with the plan and date. Items the new plan drops are
+// just hidden — their progress is kept in case they come back.
+export const recordPlanChange = (before, after, planLabel) => {
+  const had = new Set(planItemKeys(before));
+  const gained = planItemKeys(after).filter((k) => !had.has(k));
+  const prev = before?.onboarding || {};
+  if (!gained.length) return { onboarding: prev, gained };
+  const at = new Date().toISOString();
+  const added = { ...(prev.added_by_upgrade || {}) };
+  gained.forEach((k) => { added[k] = { plan: planLabel || after?.subscription_plan || '', at }; });
+  return { onboarding: { ...prev, added_by_upgrade: added }, gained };
+};
+
+// Done / total for the items in the company's plan, where "Not needed"
+// items drop out of the total.
 export const onboardingProgress = (company) => {
   let done = 0;
   let total = 0;
   ALL_ONBOARDING_ITEMS.forEach((item) => {
+    if (!itemInPlan(company, item)) return;
     const { status } = itemState(company, item.key);
     if (status === 'na') return;
     total += 1;

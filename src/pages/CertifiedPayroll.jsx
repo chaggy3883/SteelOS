@@ -29,7 +29,7 @@ import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 // module in rbacConfig.jsx — this page previously relied entirely on the nav
 // link being hidden (not real enforcement for a direct URL hit), which
 // mattered less while it only tracked subcontractor submissions but is worth
-// closing now that the Hancock Reports tab surfaces Hancock's own generated
+// closing now that the Our Reports tab surfaces the company's own generated
 // wage data. Self-validated against BUILTIN_ROLES, same pattern as
 // PayrollProcessing.jsx.
 const CERTIFIED_PAYROLL_ALLOWED_ROLES = ['admin', 'super_admin', 'payroll_admin', 'controller'];
@@ -275,7 +275,7 @@ export default function CertifiedPayroll() {
     red: 'text-red-600',
   };
 
-  // ============ TAB 3 — Hancock Reports ============
+  // ============ TAB 3 — Our Reports (the company's own certified payroll) ============
   const [lockedRuns, setLockedRuns] = useState([]);
   const [certifiedReports, setCertifiedReports] = useState([]);
   const [reportsLoading, setReportsLoading] = useState(false);
@@ -296,7 +296,7 @@ export default function CertifiedPayroll() {
         setLockedRuns(runs);
         setCertifiedReports(reports);
       } catch (e) {
-        console.error('Failed to load Hancock certified payroll reports', e);
+        console.error('Failed to load certified payroll reports', e);
       } finally {
         setReportsLoading(false);
       }
@@ -404,7 +404,7 @@ export default function CertifiedPayroll() {
     <div className="p-6 animate-fade-in">
       <PageHeader
         title="Certified Payroll"
-        subtitle="Prevailing wage compliance — WH-347 submissions from erection subcontractors, plus Hancock's own certified payroll reports"
+        subtitle="Prevailing wage compliance — WH-347 submissions from erection subcontractors, plus our own certified payroll reports"
         icon={FileCheck2}
       />
 
@@ -412,7 +412,7 @@ export default function CertifiedPayroll() {
         <TabsList className="mb-4">
           <TabsTrigger value="submissions">Submissions</TabsTrigger>
           <TabsTrigger value="compliance">Compliance Dashboard</TabsTrigger>
-          <TabsTrigger value="reports">Hancock Reports</TabsTrigger>
+          <TabsTrigger value="reports">Our Reports</TabsTrigger>
         </TabsList>
 
         {/* ============ TAB 1 ============ */}
@@ -588,10 +588,10 @@ export default function CertifiedPayroll() {
           )}
         </TabsContent>
 
-        {/* ============ TAB 3 — Hancock Reports ============ */}
+        {/* ============ TAB 3 — Our Reports (the company's own certified payroll) ============ */}
         <TabsContent value="reports">
           <div className="steel-card p-4 mb-4 space-y-3">
-            <p className="text-sm text-muted-foreground">Generate a WH-347-style certified payroll report for Hancock's own employees from a <strong>locked</strong> payroll run — only available once the source run is locked, so the report always matches what was actually paid.</p>
+            <p className="text-sm text-muted-foreground">Generate a WH-347-style certified payroll report for our own employees from a <strong>locked</strong> payroll run — only available once the source run is locked, so the report always matches what was actually paid.</p>
             <div className="flex items-end gap-3 flex-wrap">
               <div>
                 <Label className="text-xs">Prevailing Wage Project</Label>
@@ -632,7 +632,7 @@ export default function CertifiedPayroll() {
                 {reportsLoading ? (
                   <tr><td colSpan={5} className="py-8 text-center text-sm text-muted-foreground">Loading…</td></tr>
                 ) : certifiedReports.length === 0 ? (
-                  <tr><td colSpan={5} className="py-8 text-center text-sm text-muted-foreground">No Hancock certified payroll reports generated yet</td></tr>
+                  <tr><td colSpan={5} className="py-8 text-center text-sm text-muted-foreground">No certified payroll reports generated yet</td></tr>
                 ) : certifiedReports.map((r) => {
                   const proj = projectById(r.project_id);
                   return (

@@ -1,5 +1,5 @@
-// Excel counterpart to execQuarterlyTaxExposurePdf.js — Hancock County
-// structural tax vs. Joist & Deck jobsite tax overrides, by billing quarter,
+// Excel counterpart to execQuarterlyTaxExposurePdf.js — structural steel
+// tax vs. Joist & Deck jobsite tax overrides, by billing quarter,
 // across all bids (computeQuarterlyTaxExposure), as passed from
 // ExecutiveAnalytics.jsx's Quarterly Tax Exposure Grid card.
 import * as XLSX from 'xlsx';
@@ -20,14 +20,14 @@ export function generateExecQuarterlyTaxExposureXlsx({ company, taxRows }) {
   aoa.push(['Quarterly Tax Exposure Grid']);
   aoa.push([`Report generated: ${new Date().toLocaleDateString()}`]);
   aoa.push([]);
-  aoa.push(['Quarter', 'Hancock County Tax', 'Joist & Deck Tax', 'Total']);
+  aoa.push(['Quarter', 'Structural Steel Tax', 'Joist & Deck Tax', 'Total']);
   if (!taxRows || taxRows.length === 0) {
     aoa.push(['No bid tax data available yet.']);
   } else {
     taxRows.forEach((row) => {
-      const hancock = Number(row.hancockCountyTax) || 0;
+      const structural = Number(row.structuralTax) || 0;
       const joistDeck = Number(row.joistDeckTax) || 0;
-      aoa.push([row.quarter, hancock, joistDeck, hancock + joistDeck]);
+      aoa.push([row.quarter, structural, joistDeck, structural + joistDeck]);
     });
   }
 

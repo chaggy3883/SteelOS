@@ -337,6 +337,11 @@ const buildSeedData = () => {
         state: 'OH',
         zip: '45840',
         phone: '419-424-1217',
+        // Hancock's home-county sales tax (Settings > Company) — the
+        // fallback for a taxed Ohio bid whose ZIP has no tax zone yet.
+        home_tax_county: 'Hancock',
+        home_tax_state: 'OH',
+        home_tax_rate: 0.0675,
         logo_url: '',
         // Real Hancock certification/proposal defaults, from the reference
         // proposal template — not every company using SteelOS is AISC
@@ -2799,6 +2804,18 @@ const backfillMissingTenantCompanyId = (migrated) => {
   });
 };
 
+// The Ohio/Hancock County tax fallback used to be hardcoded (taxRate.js);
+// it's now each company's own Company.home_tax_* (Settings > Company).
+// Give Hancock's already-stored record its values once, so its bids keep
+// the same tax. Only while home_tax_state has never been set.
+const backfillHancockHomeTax = (migrated) => {
+  const rows = Array.isArray(migrated.Company) ? migrated.Company : null;
+  if (!rows) return;
+  migrated.Company = rows.map((c) => (c.id === 'company-hancock' && c.home_tax_state === undefined
+    ? { ...c, home_tax_county: 'Hancock', home_tax_state: 'OH', home_tax_rate: 0.0675 }
+    : c));
+};
+
 // Every Document.create() call site used to omit is_archived, leaving it
 // undefined. Documents.jsx's main list filters strictly on
 // `is_archived === false` (matchesFilters uses ===, not loose equality), so
@@ -3082,6 +3099,7 @@ const migrateStore = (store) => {
   migrateSupervisorIdFromName(migrated);
   backfillMissingTenantCompanyId(migrated);
   backfillDocumentIsArchived(migrated);
+  backfillHancockHomeTax(migrated);
   migrateRiggingLedgerFields(migrated);
   migrateRiggingInspectionAssetLinks(migrated);
   backfillStatusHistory(migrated);

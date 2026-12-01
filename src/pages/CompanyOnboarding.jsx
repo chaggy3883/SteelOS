@@ -1,16 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, ExternalLink, FileDown, Printer, ShieldAlert, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, ArrowUpCircle, ExternalLink, FileDown, Loader2, PackageCheck, Printer, ShieldAlert, TriangleAlert } from 'lucide-react';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { db } from '@/api/apiClient';
 import { isSuperAdmin, startImpersonation } from '@/lib/tenantContext';
-import { hasModule } from '@/lib/moduleEntitlement';
+import { PACK_LABELS } from '@/lib/modulePacks';
 import {
   ONBOARDING_SECTIONS, OWNER_LABELS, KIND_LABELS, STATUS_OPTIONS,
-  itemState, onboardingProgress, withItemUpdate,
+  itemState, onboardingProgress, withItemUpdate, itemInPlan, addedByUpgrade,
 } from '@/lib/onboardingChecklist';
 import PageHeader from '@/components/ui/PageHeader';
 import { generateOnboardingChecklistPdf } from '@/lib/onboardingChecklistPdf';
+import { loadStockSetup } from '@/lib/stockSetup';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/use-toast';
@@ -34,6 +35,7 @@ const OWNER_FILTERS = [
   { value: 'admin', label: 'Company admin', match: ['admin', 'admin_assist', 'steelos_admin', 'either'] },
   { value: 'open', label: 'Not done yet' },
   { value: 'code', label: 'Needs code work' },
+  { value: 'upgrade', label: 'Added with upgrade' },
 ];
 
 const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString() : '');
@@ -50,6 +52,7 @@ export default function CompanyOnboarding() {
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('all');
   const [notesDraft, setNotesDraft] = useState({});
+  const [loadingStock, setLoadingStock] = useState(false);
   useDocumentTitle(`SteelOS — Onboarding${company ? ` — ${company.name}` : ''}`);
 
   useEffect(() => {
@@ -73,7 +76,6 @@ export default function CompanyOnboarding() {
   }, [companyId]);
 
   const progress = useMemo(() => onboardingProgress(company), [company]);
-  const hasShop = company ? hasModule(company, '/shop-fabrication') : true;
 
   const saveItem = async (key, patch) => {
     if (!company) return;
@@ -86,6 +88,28 @@ export default function CompanyOnboarding() {
     } catch (e) {
       setCompany(before);
       toast({ title: 'Could not save', description: e.message, variant: 'destructive' });
+    }
+  };
+
+  // Copies in the SteelOS stock rows the company is missing (stockSetup.js),
+  // then marks the checklist item done.
+  const runStockSetup = async () => {
+    if (!company) return;
+    setLoadingStock(true);
+    try {
+      const added = await loadStockSetup(company.id);
+      const rows = await db.entities.Company.list('-created_date', 500);
+      const fresh = rows.find((c) => c.id === company.id) || company;
+      const onboarding = withItemUpdate(fresh, 'stock_setup', { status: 'done' }, me?.full_name || me?.email);
+      setCompany(await db.entities.Company.update(company.id, { onboarding }));
+      toast({
+        title: 'Stock setup loaded',
+        description: added.serviceSchedules ? `${added.serviceSchedules} stock service schedules added.` : 'Everything stock was already there.',
+      });
+    } catch (e) {
+      toast({ title: 'Could not load the stock setup', description: e.message, variant: 'destructive' });
+    } finally {
+      setLoadingStock(false);
     }
   };
 
@@ -123,8 +147,12 @@ export default function CompanyOnboarding() {
   }
 
   const ownerFilter = OWNER_FILTERS.find((f) => f.value === filter);
+  // Only items in the company's plan (module pack) show at all; the filter
+  // narrows those.
   const visible = (item) => {
+    if (!itemInPlan(company, item)) return false;
     if (filter === 'all') return true;
+    if (filter === 'upgrade') return !!addedByUpgrade(company, item.key);
     if (filter === 'open') return !['done', 'na'].includes(itemState(company, item.key).status);
     if (filter === 'code') return !!item.codeWork;
     return ownerFilter.match.includes(item.owner);
@@ -147,6 +175,10 @@ export default function CompanyOnboarding() {
             <p className="text-xs text-muted-foreground">
               {company.onboarding?.started_at ? `Started ${fmtDate(company.onboarding.started_at)}` : 'Not started yet'}
               {' • "Not needed" items are left out of the count'}
+            </p>
+            <p className="text-xs text-muted-foreground" data-onboarding-plan>
+              Plan: <span className="font-medium text-foreground">{PACK_LABELS[company.subscription_plan] || 'All modules (legacy plan)'}</span>
+              {' — only items in this plan are listed.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 print:hidden">
@@ -185,21 +217,33 @@ export default function CompanyOnboarding() {
         </div>
       </div>
 
+      {(() => {
+        const pending = Object.keys(company.onboarding?.added_by_upgrade || {})
+          .filter((k) => itemInPlan(company, k) && addedByUpgrade(company, k));
+        if (!pending.length) return null;
+        const latest = pending.map((k) => company.onboarding.added_by_upgrade[k]).sort((a, b) => (a.at < b.at ? 1 : -1))[0];
+        return (
+          <div className="steel-card p-3 flex flex-wrap items-center justify-between gap-2 border-sky-500/40 bg-sky-500/10 print:hidden" data-onboarding-upgrade>
+            <p className="text-sm flex items-center gap-2">
+              <ArrowUpCircle className="w-4 h-4 text-sky-600 dark:text-sky-300" />
+              Upgraded to {PACK_LABELS[latest.plan] || latest.plan || 'a bigger plan'} on {fmtDate(latest.at)} — {pending.length} added item{pending.length === 1 ? '' : 's'} still to do.
+            </p>
+            <Button size="sm" variant="outline" onClick={() => setFilter('upgrade')}>Show them</Button>
+          </div>
+        );
+      })()}
+
       {ONBOARDING_SECTIONS.map((section) => {
         const items = section.items.filter(visible);
         if (items.length === 0) return null;
-        const sectionDone = section.items.filter((i) => itemState(company, i.key).status === 'done').length;
+        const inPlan = section.items.filter((i) => itemInPlan(company, i));
+        const sectionDone = inPlan.filter((i) => itemState(company, i.key).status === 'done').length;
         return (
           <div key={section.key} className="steel-card overflow-hidden break-inside-avoid" data-onboarding-section={section.key}>
             <div className="px-4 py-3 border-b border-border flex items-center justify-between gap-2">
               <h3 className="font-semibold">{section.title}</h3>
-              <span className="text-xs text-muted-foreground">{sectionDone}/{section.items.length} done</span>
+              <span className="text-xs text-muted-foreground">{sectionDone}/{inPlan.length} done</span>
             </div>
-            {section.fabOnly && !hasShop && (
-              <p className="px-4 py-2 text-xs bg-muted/50 text-muted-foreground border-b border-border">
-                This company's plan doesn't include shop fabrication. Mark these "Not needed" unless that changes.
-              </p>
-            )}
             <div className="divide-y divide-border">
               {items.map((item) => {
                 const st = itemState(company, item.key);
@@ -211,6 +255,9 @@ export default function CompanyOnboarding() {
                         <span className={`font-medium ${st.status === 'na' ? 'line-through text-muted-foreground' : ''}`}>{item.label}</span>
                         <span className={`text-[11px] px-2 py-0.5 rounded-full ${OWNER_TONE[item.owner]}`}>{OWNER_LABELS[item.owner]}</span>
                         <span className="text-[11px] px-2 py-0.5 rounded-full border border-border text-muted-foreground">{KIND_LABELS[item.kind]}</span>
+                        {addedByUpgrade(company, item.key) && (
+                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300 font-medium" data-upgrade-badge>Added with upgrade</span>
+                        )}
                       </div>
                       <p className="text-sm text-muted-foreground">{item.how}</p>
                       {item.provides && (
@@ -254,6 +301,14 @@ export default function CompanyOnboarding() {
                       )}
                       {st.status !== 'done' && st.updated_at && (
                         <p className="text-xs text-muted-foreground">Updated {fmtDate(st.updated_at)}{st.updated_by ? ` by ${st.updated_by}` : ''}</p>
+                      )}
+                      {item.action === 'stock_setup' && (
+                        <>
+                          <Button variant="outline" size="sm" className="w-full gap-1.5 print:hidden" disabled={loadingStock} onClick={runStockSetup} data-load-stock>
+                            {loadingStock ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PackageCheck className="w-3.5 h-3.5" />}Load stock setup
+                          </Button>
+                          {company.stock_setup_loaded_at && <p className="text-xs text-muted-foreground">Loaded {fmtDate(company.stock_setup_loaded_at)}</p>}
+                        </>
                       )}
                       {item.path && (
                         <Button variant="outline" size="sm" className="w-full gap-1.5 print:hidden" onClick={() => openScreen(item.path)}>

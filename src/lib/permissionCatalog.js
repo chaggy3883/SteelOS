@@ -128,7 +128,7 @@ export const PERMISSION_CATALOG = [
   { key: 'module:/certified-payroll', label: 'Certified Payroll', category: 'Payroll', tabs: [
     { key: 'tab:/certified-payroll:submissions', label: 'Submissions' },
     { key: 'tab:/certified-payroll:compliance', label: 'Compliance Dashboard' },
-    { key: 'tab:/certified-payroll:reports', label: 'Hancock Reports' },
+    { key: 'tab:/certified-payroll:reports', label: 'Our Reports' },
   ] },
   { key: 'module:/accounting', label: 'Accounting', category: 'Accounting', tabs: [
     { key: 'tab:/accounting:job-costing-summary', label: 'Job Costing Summary' },

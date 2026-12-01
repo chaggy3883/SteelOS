@@ -114,6 +114,9 @@ const TurnoverReviewPanel = forwardRef(function TurnoverReviewPanel({ project, o
   const [estimateDocs, setEstimateDocs] = useState([]);
   const [editingChecklist, setEditingChecklist] = useState(false);
   const [newItem, setNewItem] = useState('');
+  // The company's own standard checklist (Admin → Turnover Meeting), or
+  // null for the SteelOS stock list.
+  const [companyChecklist, setCompanyChecklist] = useState(null);
   const [stale, setStale] = useState(false);
   const [conflict, setConflict] = useState(null); // { mine, theirs }
   const [resolvingConflict, setResolvingConflict] = useState(false);
@@ -151,10 +154,20 @@ const TurnoverReviewPanel = forwardRef(function TurnoverReviewPanel({ project, o
         setPricingLinks([]);
         setEstimateDocs([]);
       }
+      const standard = Array.isArray(company?.turnover_standard_checklist) && company.turnover_standard_checklist.length
+        ? company.turnover_standard_checklist
+        : null;
+      setCompanyChecklist(standard);
       const found = existing[0];
+      // A new record starts from the company's standard checklist (a copy,
+      // so later edits to the standard don't change this job's list).
       const next = found
         ? normalizeTurnoverRecord(found)
-        : { ...blankRecord(), required_attendees: company?.turnover_meeting_standard_attendees || [] };
+        : {
+          ...blankRecord(),
+          checklist_list: standard ? standard.map((i) => ({ ...i })) : null,
+          required_attendees: company?.turnover_meeting_standard_attendees || [],
+        };
       setRecord(next);
       setSavedRecord(next);
     } finally {
@@ -271,9 +284,10 @@ const TurnoverReviewPanel = forwardRef(function TurnoverReviewPanel({ project, o
   const resetChecklist = () => {
     if (!window.confirm('Put the checklist back to the standard items? Answers to items you added will be cleared.')) return;
     setRecord((prev) => {
-      const keep = new Set(DEFAULT_CHECKLIST.map((i) => i.key));
+      const standard = companyChecklist || DEFAULT_CHECKLIST;
+      const keep = new Set(standard.map((i) => i.key));
       const items = Object.fromEntries(Object.entries(prev.checklist_items || {}).filter(([k]) => keep.has(k)));
-      return { ...prev, checklist_list: null, checklist_items: items };
+      return { ...prev, checklist_list: companyChecklist ? companyChecklist.map((i) => ({ ...i })) : null, checklist_items: items };
     });
   };
   const finishEditing = () => {

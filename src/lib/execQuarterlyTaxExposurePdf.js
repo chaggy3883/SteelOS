@@ -7,7 +7,7 @@ const money = (n) => `$${Math.round(Number(n) || 0).toLocaleString()}`;
 
 const COLS = [
   { key: 'quarter', label: 'Quarter', w: 40 },
-  { key: 'hancockCountyTax', label: 'Hancock County Tax', w: 40, align: 'right' },
+  { key: 'structuralTax', label: 'Structural Steel Tax', w: 40, align: 'right' },
   { key: 'joistDeckTax', label: 'Joist & Deck Tax', w: 40, align: 'right' },
   { key: 'total', label: 'Total', w: 36, align: 'right' },
 ];
@@ -30,9 +30,9 @@ function drawRow(doc, x0, y, row) {
   let x = x0;
   const values = {
     quarter: row.quarter,
-    hancockCountyTax: money(row.hancockCountyTax),
+    structuralTax: money(row.structuralTax),
     joistDeckTax: money(row.joistDeckTax),
-    total: money(row.hancockCountyTax + row.joistDeckTax),
+    total: money(row.structuralTax + row.joistDeckTax),
   };
   COLS.forEach((c) => {
     doc.text(values[c.key], c.align === 'right' ? x + c.w : x, y, c.align === 'right' ? { align: 'right' } : undefined);
@@ -40,8 +40,8 @@ function drawRow(doc, x0, y, row) {
   });
 }
 
-// Executive Analytics → Quarterly Tax Exposure Grid — Hancock County
-// structural tax vs. Joist & Deck jobsite tax overrides, by billing quarter,
+// Executive Analytics → Quarterly Tax Exposure Grid — structural steel
+// tax vs. Joist & Deck jobsite tax overrides, by billing quarter,
 // across all bids (computeQuarterlyTaxExposure), same rows as the on-screen
 // table.
 export async function generateExecQuarterlyTaxExposurePdf({ company, taxRows }) {

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { useSearchParams, Link, useLocation } from 'react-router-dom';
 import { db } from '@/api/apiClient';
-import { ShieldCheck, Users, ScrollText, Calculator, MapPin, Database, Plug, Loader2, Boxes, Palette, LayoutTemplate, Layers, Tags, Truck, Radar, Wrench, CalendarClock, Percent, DollarSign, UserCog, HardHat, Presentation, ClipboardCheck, Package, FileImage, Factory, Clock } from 'lucide-react';
+import { ShieldCheck, Users, ScrollText, Calculator, MapPin, Database, Plug, Loader2, Boxes, Palette, LayoutTemplate, Layers, Tags, Truck, Radar, Wrench, CalendarClock, Percent, DollarSign, UserCog, HardHat, Presentation, ClipboardCheck, Package, FileImage, Factory, Clock, FolderTree } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { getEffectiveCompany, isAdminUser, isSuperAdmin, isImpersonating } from '@/lib/tenantContext';
 import { hasModule } from '@/lib/moduleEntitlement';
@@ -20,6 +20,7 @@ import FormReportSettingsPanel from '@/components/admin/FormReportSettingsPanel'
 import SteelCatalogPanel from '@/components/settings/SteelCatalogPanel';
 import MeetingModeSettingsPanel from '@/components/admin/MeetingModeSettingsPanel';
 import TurnoverMeetingSettingsPanel from '@/components/admin/TurnoverMeetingSettingsPanel';
+import ProjectFoldersSettingsPanel from '@/components/admin/ProjectFoldersSettingsPanel';
 import ShopStationsPanel from '@/components/admin/ShopStationsPanel';
 import PieceLabelSettingsPanel from '@/components/admin/PieceLabelSettingsPanel';
 
@@ -48,6 +49,8 @@ const TABS = [
   { id: 'form-report-settings', label: 'Form & Report Settings', icon: LayoutTemplate, Component: FormReportSettingsPanel },
   { id: 'meeting-mode', label: 'Meeting Mode', icon: Presentation, Component: MeetingModeSettingsPanel, modulePath: '/meeting-mode' },
   { id: 'turnover-meeting', label: 'Turnover Meeting', icon: ClipboardCheck, Component: TurnoverMeetingSettingsPanel },
+  // Standard job folders every project starts with (stock list, editable).
+  { id: 'project-folders', label: 'Project Folders', icon: FolderTree, Component: ProjectFoldersSettingsPanel },
   // Fab-pack only — steel stock inventory categories don't apply to an
   // Erector-only company with no shop material to catalog.
   { id: 'steel-catalog', label: 'Steel Inventory Catalog', icon: Layers, Component: SteelCatalogPanel, modulePath: '/inventory' },

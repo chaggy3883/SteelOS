@@ -165,6 +165,22 @@
       "format": "date",
       "description": "Date shown in the per-page proposal PDF footer (\"Last Updated [date]\"), alongside the buyer-initials line — tracks when this company's CompanyProposalTerms content was last revised. Editable from Settings > Company."
     },
+    "home_tax_county": { "type": "string", "description": "Home county for sales tax (company basic information file). Labels the fallback tax line, e.g. 'Hancock County Tax'. Settings > Company." },
+    "home_tax_state": { "type": "string", "description": "State of the home county ('OH' or 'Ohio'). A taxed bid in this state whose ZIP has no TaxRate row uses home_tax_rate (taxRate.js computeEffectiveTaxRate)." },
+    "home_tax_rate": { "type": ["number", "null"], "description": "Home-county sales tax rate as a fraction (0.0675 = 6.75%). Also the starting Joist & Deck rate on a bid." },
+    "standard_project_folders": {
+      "type": ["array", "null"],
+      "items": { "type": "object", "properties": { "name": { "type": "string" }, "document_type": { "type": "string" } } },
+      "default": null,
+      "description": "This company's standard job folders, created on every project (Admin > Project Folders). null = the SteelOS stock list (BASE_PROJECT_FOLDERS in src/lib/projectFolders.js)."
+    },
+    "turnover_standard_checklist": {
+      "type": ["array", "null"],
+      "items": { "type": "object", "properties": { "key": { "type": "string" }, "label": { "type": "string" }, "detail": { "type": "string" } } },
+      "default": null,
+      "description": "This company's standard Project Handoff checklist that new turnover records start from (Admin > Turnover Meeting). null = the SteelOS stock list (DEFAULT_CHECKLIST in turnoverReviewShared.js)."
+    },
+    "stock_setup_loaded_at": { "type": ["string", "null"], "format": "date-time", "description": "When the SteelOS stock setup (src/lib/stockSetup.js) was last loaded into this company." },
     "onboarding": {
       "type": ["object", "null"],
       "default": null,
