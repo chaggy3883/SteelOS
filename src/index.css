@@ -129,21 +129,24 @@
     color-scheme: light;
   }
 
+  /* Dark surfaces step up clearly from the page: background 6% → card 11% →
+     popover/raised 13-15%, with borders bright enough to read as an edge
+     (they were 7% / 10% / 18%, so boxes blended into the page). */
   .dark {
-    --background: 222 24% 7%;
+    --background: 222 24% 6%;
     --foreground: 220 14% 92%;
-    --card: 222 20% 10%;
+    --card: 222 18% 11%;
     --card-foreground: 220 14% 92%;
-    --popover: 222 20% 11%;
+    --popover: 222 17% 13%;
     --popover-foreground: 220 14% 92%;
-    --surface-sunken: 222 22% 8%;
-    --surface-raised: 222 18% 13%;
+    --surface-sunken: 222 22% 7.5%;
+    --surface-raised: 222 16% 14.5%;
 
     --primary: 213 82% 52%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 220 16% 16%;
+    --secondary: 220 15% 17%;
     --secondary-foreground: 220 14% 85%;
-    --muted: 220 16% 14%;
+    --muted: 220 15% 15.5%;
     --muted-foreground: 220 10% 62%;
     --accent: 213 82% 52%;
     --accent-foreground: 0 0% 100%;
@@ -159,22 +162,25 @@
     --info: 199 78% 52%;
     --info-foreground: 222 30% 8%;
 
-    --border: 220 14% 18%;
-    --input: 220 14% 24%;
+    --border: 220 13% 21%;
+    --input: 220 13% 27%;
     --ring: 213 82% 58%;
 
-    --shadow-xs: 0 1px 1px 0 rgb(0 0 0 / 0.25);
-    --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.3);
-    --shadow-md: 0 2px 6px -1px rgb(0 0 0 / 0.35), 0 1px 2px -1px rgb(0 0 0 / 0.3);
-    --shadow-lg: 0 8px 20px -6px rgb(0 0 0 / 0.45), 0 2px 6px -2px rgb(0 0 0 / 0.3);
+    /* Shadows barely show on a dark page, so raised surfaces also get a
+       hairline top highlight (the light catching the top edge) — the
+       usual modern dark-UI cue that a box sits above the page. */
+    --shadow-xs: inset 0 1px 0 0 rgb(255 255 255 / 0.035), 0 1px 1px 0 rgb(0 0 0 / 0.3);
+    --shadow-sm: inset 0 1px 0 0 rgb(255 255 255 / 0.05), 0 1px 3px 0 rgb(0 0 0 / 0.4), 0 1px 2px -1px rgb(0 0 0 / 0.4);
+    --shadow-md: inset 0 1px 0 0 rgb(255 255 255 / 0.05), 0 4px 10px -2px rgb(0 0 0 / 0.45), 0 2px 4px -2px rgb(0 0 0 / 0.35);
+    --shadow-lg: inset 0 1px 0 0 rgb(255 255 255 / 0.06), 0 12px 28px -8px rgb(0 0 0 / 0.6), 0 4px 10px -4px rgb(0 0 0 / 0.4);
 
-    --sidebar-bg: 222 22% 9%;
+    --sidebar-bg: 222 22% 8%;
     --sidebar-fg: 220 12% 74%;
     --sidebar-fg-muted: 220 9% 52%;
     --sidebar-active: 213 82% 62%;
     --sidebar-active-bg: 213 82% 52% / 0.14;
-    --sidebar-hover: 222 18% 13%;
-    --sidebar-border: 222 18% 14%;
+    --sidebar-hover: 222 17% 13%;
+    --sidebar-border: 222 16% 15%;
 
     color-scheme: dark;
   }
