@@ -1,6 +1,6 @@
 // node scripts/verify-work-schedules.mjs — checks src/lib/workSchedules.js
 import assert from 'node:assert/strict';
-import { evaluateDay, lateMinutesFor, shiftEndFor, scheduleForEmployee, attendanceExceptions, summarizeExceptions, validateSchedule, describeSchedule } from '../src/lib/workSchedules.js';
+import { evaluateDay, lateMinutesFor, shiftEndFor, daySchedule, attendanceExceptions, summarizeExceptions, validateSchedule, describeSchedule, normalizeSchedule } from '../src/lib/workSchedules.js';
 
 const sched = { id: 's1', name: 'Shop', work_days: ['mon', 'tue', 'wed', 'thu', 'fri'], start_time: '06:00', end_time: '16:30', lunch_start: '11:30', lunch_minutes: 30, lunch_punch_required: true, grace_minutes: 5, is_default: true };
 const at = (hm, day = '2026-11-30') => new Date(`${day}T${hm}:00`).toISOString(); // a Monday
@@ -37,18 +37,20 @@ assert.equal(shiftEndFor(null, at('18:00')).toISOString(), at('18:00'));
 // Overnight shift ends next day.
 const night = { ...sched, start_time: '22:00', end_time: '06:30' };
 assert.equal(shiftEndFor(night, at('22:00')).toISOString(), at('06:30', '2026-12-01'));
-// Employee's own schedule, else company default.
-assert.equal(scheduleForEmployee({ work_schedule_id: 's2' }, [sched, { id: 's2' }]).id, 's2');
-assert.equal(scheduleForEmployee({ work_schedule_id: 'gone' }, [sched]).id, 's1');
-assert.equal(scheduleForEmployee({}, [{ id: 'x' }]), null);
+// A schedule saved before shifts existed still works (one shift, its days).
+const legacy = normalizeSchedule(sched);
+assert.equal(legacy.is_active, true); assert.equal(legacy.shifts.length, 1); assert.equal(legacy.default_days.mon, '1'); assert.equal(legacy.default_days.sat, 'off');
+assert.equal(daySchedule({ employee: { id: 'e1' }, date: at('09:00'), schedules: [sched] }).start_time, '06:00');
+assert.equal(daySchedule({ employee: { id: 'e1' }, date: at('09:00', '2026-12-05'), schedules: [sched] }), null);
+assert.equal(daySchedule({ employee: {}, date: at('09:00'), schedules: [{ ...sched, is_default: false }] }), null);
 // Report grouping.
 const rows = attendanceExceptions({ punches: [p('Clock_In', '06:20'), p('Clock_Out', '16:30'), p('Clock_In', '06:00', '2026-12-01'), p('Start_Break', '11:30', '2026-12-01'), p('End_Break', '12:00', '2026-12-01'), p('Clock_Out', '16:30', '2026-12-01')], employees: [{ id: 'e1', full_name: 'A' }], schedules: [sched], from: '2026-11-30T12:00:00', to: '2026-12-01T12:00:00' });
 assert.equal(rows.length, 2); assert.equal(rows[0].date, '2026-12-01');
 const sum = summarizeExceptions(rows);
 assert.equal(sum[0].lateDays, 1); assert.equal(sum[0].lateMinutes, 20); assert.equal(sum[0].missedLunch, 1);
-assert.equal(validateSchedule({ ...sched, name: '' }), 'Give the schedule a name.');
-assert.equal(validateSchedule(sched), null);
-assert.equal(describeSchedule(sched), 'Mon–Fri 6:00 AM – 4:30 PM, lunch 11:30 AM (30 min)');
+assert.equal(validateSchedule({ ...legacy, name: '' }), 'Give the schedule a name.');
+assert.equal(validateSchedule(legacy), null);
+assert.equal(describeSchedule({ ...sched }), 'Mon–Fri 6:00 AM – 4:30 PM, lunch 11:30 AM (30 min)');
 console.log('work schedule checks passed');
 
 // Payroll: unpunched lunch comes out of paid time only when the schedule says so.
@@ -81,4 +83,90 @@ console.log('work schedule checks passed');
   const missing = scheduledDaysWithoutPunches({ employee: { id: 'e1' }, schedules: [sched], punches: [p('Clock_In', '06:00')], from: '2026-11-30T00:00:00', to: '2026-12-06T00:00:00', now: new Date('2026-12-03T12:00:00') });
   assert.deepEqual(missing, ['2026-12-01', '2026-12-02', '2026-12-03']);
   console.log('no-show checks passed');
+}
+
+// Weekly schedules: up to 3 shifts, one active schedule, a copy per week,
+// days today and earlier locked, every change logged.
+{
+  const ws = await import('../src/lib/workSchedules.js');
+  const shift1 = { ...ws.emptyShift('1') };
+  const shift2 = { ...ws.emptyShift('2') };
+  const shift3 = { ...ws.emptyShift('3') }; // 11 PM – 7:30 AM
+  const normal = { id: 'n', name: 'Normal', is_active: true, shifts: [shift1, shift2, shift3],
+    default_days: { mon: '1', tue: '1', wed: '1', thu: '1', fri: '1', sat: 'off', sun: 'off' },
+    assignments: { e2: { mon: '2', tue: '2', wed: '2', thu: '2', fri: '2' }, e3: { mon: '3', tue: '3', wed: '3', thu: '3', fri: '3' } } };
+  const summer = { id: 's', name: 'Summer', is_active: false, shifts: [{ ...shift1, start_time: '05:00', end_time: '15:30' }], default_days: { mon: '1', tue: '1', wed: '1', thu: '1', fri: '1' }, assignments: {} };
+  assert.equal(ws.activeSchedule([summer, normal]).id, 'n');
+  assert.equal(ws.validateShifts([shift1, shift2, shift3, { ...shift1 }]), 'Up to 3 shifts a day.');
+  assert.equal(ws.weekStartKey(new Date('2026-12-06T12:00:00')), '2026-11-30'); // Sunday → that Monday
+  assert.equal(ws.weekStartKey(new Date('2026-11-30T12:00:00')), '2026-11-30');
+
+  const week = { id: 'w', ...ws.buildWeek(normal, '2026-11-30'), created_date: '2026-11-29T10:00:00Z' };
+  const ctx = { weeks: [week], schedules: [normal, summer] };
+  const mon = new Date('2026-11-30T12:00:00');
+  assert.equal(ws.daySchedule({ employee: { id: 'e1' }, date: mon, ...ctx }).name, '1st Shift');
+  assert.equal(ws.daySchedule({ employee: { id: 'e2' }, date: mon, ...ctx }).start_time, '15:00');
+  assert.equal(ws.daySchedule({ employee: { id: 'e1' }, date: new Date('2026-12-05T12:00:00'), ...ctx }), null);
+  // The week decides, not the active schedule: switching active doesn't change a made week.
+  const switched = [{ ...normal, is_active: false }, { ...summer, is_active: true }];
+  assert.equal(ws.daySchedule({ employee: { id: 'e1' }, date: mon, weeks: [week], schedules: switched }).start_time, '06:00');
+  // A week with no record falls back to the active schedule.
+  assert.equal(ws.daySchedule({ employee: { id: 'e1' }, date: new Date('2026-12-07T12:00:00'), weeks: [week], schedules: switched }).start_time, '05:00');
+
+  // Wednesday noon: Mon–Wed locked, Thu–Sun open.
+  const now = new Date('2026-12-02T12:00:00');
+  assert.equal(ws.isDayLocked('2026-11-30', 'wed', now), true);
+  assert.equal(ws.isDayLocked('2026-11-30', 'thu', now), false);
+  assert.throws(() => ws.setWeekCell(week, { employeeId: 'e1', dk: 'wed', code: '2', by: 'HR', now }), /can.t change/);
+  const patch = ws.setWeekCell(week, { employeeId: 'e1', employeeName: 'A', dk: 'thu', code: '2', by: 'HR', now });
+  assert.equal(patch.change_log.length, 1);
+  assert.equal(patch.change_log[0].day, '2026-12-03');
+  assert.match(patch.change_log[0].from, /^1st Shift/); assert.match(patch.change_log[0].to, /^2nd Shift/);
+  const week2 = { ...week, ...patch };
+  assert.equal(ws.shiftCodeFor(week2, 'e1', 'thu'), '2');
+  assert.equal(ws.weekLockViolation(week, week2, now), null);
+  // The db refuses a change to a locked day, a shift-hours change on one, or an edited history.
+  const bad = { ...week2, assignments: { ...week2.assignments, e1: { ...week2.assignments.e1, tue: 'off' } } };
+  assert.match(ws.weekLockViolation(week2, bad, now), /can.t change/);
+  const badHours = { ...week2, days: { ...week2.days, mon: { shifts: [{ ...shift1, start_time: '07:00' }, shift2, shift3] } } };
+  assert.match(ws.weekLockViolation(week2, badHours, now), /can.t change/);
+  assert.match(ws.weekLockViolation(week2, { ...week2, change_log: [] }, now), /history/);
+  // Changing Friday's hours is fine and logged; people on a removed shift go off.
+  const dayPatch = ws.setWeekDayShifts(week2, { dk: 'fri', shifts: [{ ...shift1, end_time: '14:30' }], by: 'HR', now });
+  assert.equal(dayPatch.assignments.e2.fri, 'off');
+  assert.equal(ws.weekLockViolation(week2, { ...week2, ...dayPatch }, now), null);
+  assert.ok(dayPatch.change_log.some((c) => c.note === 'Shift hours' && c.to === 'removed'));
+  // Reload from another schedule changes only open days.
+  const week3 = { ...week2, ...ws.refillWeekFromSchedule(week2, summer, { by: 'HR', now }) };
+  assert.equal(ws.weekLockViolation(week2, week3, now), null);
+  assert.equal(ws.shiftsOn(week3, 'thu')[0].start_time, '05:00');
+  assert.equal(ws.shiftsOn(week3, 'mon')[0].start_time, '06:00');
+  assert.equal(ws.shiftCodeFor(week3, 'e2', 'mon'), '2');
+  assert.equal(ws.shiftCodeFor(week3, 'e2', 'thu'), '1');
+
+  // 3rd shift crosses midnight: the whole shift is Monday's.
+  const q = (type, iso) => ({ employee_id: 'e3', punch_type: type, punch_time: new Date(iso).toISOString() });
+  const night = [q('Clock_In', '2026-11-30T23:10:00'), q('Clock_Out', '2026-12-01T03:00:00'), q('Clock_In', '2026-12-01T03:30:00'), q('Clock_Out', '2026-12-01T07:30:00')];
+  assert.deepEqual([...ws.groupPunchesByShiftDay(night).keys()], ['e3|2026-11-30']);
+  const rows3 = ws.attendanceExceptions({ punches: night, employees: [{ id: 'e3' }], ...ctx, from: '2026-11-30T00:00:00', to: '2026-12-01T00:00:00', now });
+  assert.equal(rows3.length, 1); assert.equal(rows3[0].shiftName, '3rd Shift');
+  assert.deepEqual(rows3[0].flags, ['late']); assert.equal(rows3[0].lateMinutes, 10); assert.equal(rows3[0].lunchTakenMinutes, 30);
+  // Shift end for 3rd-shift work started at 1 AM is 7:30 AM that morning.
+  assert.equal(ws.shiftEndAt({ employee: { id: 'e3' }, ...ctx }, new Date('2026-12-01T01:00:00')).getTime(), new Date('2026-12-01T07:30:00').getTime());
+  assert.equal(ws.shiftEndAt({ employee: { id: 'e1' }, ...ctx }, new Date('2026-12-01T09:00:00')).getTime(), new Date('2026-12-01T16:30:00').getTime());
+  // The shift running now.
+  assert.equal(ws.shiftNameAt(ctx, new Date('2026-12-01T02:00:00')), '3rd Shift');
+  assert.equal(ws.shiftNameAt(ctx, new Date('2026-12-01T10:00:00')), '1st Shift');
+  assert.equal(ws.shiftNameAt(ctx, new Date('2026-12-01T20:00:00')), '2nd Shift');
+  // No-shows: only shifts that have started.
+  const ns = ws.scheduledDaysWithoutPunches({ employee: { id: 'e1' }, ...ctx, punches: [], from: '2026-11-30T00:00:00', to: '2026-12-06T00:00:00', now: new Date('2026-12-02T05:00:00') });
+  assert.deepEqual(ns, ['2026-11-30', '2026-12-01']);
+  // Payroll lunch deduction follows a 3rd shift across midnight.
+  const snap = ws.scheduleSnapshot({ ...ws.daySchedule({ employee: { id: 'e3' }, date: mon, ...ctx }), auto_deduct_lunch: true });
+  const nightNoLunch = [{ ...q('Clock_In', '2026-11-30T23:00:00'), schedule_snapshot: snap }];
+  const out = new Date('2026-12-01T07:30:00').toISOString();
+  assert.equal(ws.unpunchedLunchDeduction('e3', nightNoLunch[0].punch_time, out, nightNoLunch), 30);
+  const nightLunch = [...nightNoLunch, q('Start_Break', '2026-12-01T03:00:00'), q('End_Break', '2026-12-01T03:30:00')];
+  assert.equal(ws.unpunchedLunchDeduction('e3', nightNoLunch[0].punch_time, out, nightLunch), 0);
+  console.log('weekly schedule checks passed');
 }

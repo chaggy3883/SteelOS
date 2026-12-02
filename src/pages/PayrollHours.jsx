@@ -14,6 +14,7 @@ import { hasModule } from '@/lib/moduleEntitlement';
 import { getEffectiveCompany, isSuperAdmin, isImpersonating } from '@/lib/tenantContext';
 import ModuleLocked from '@/components/shared/ModuleLocked';
 import { attendanceExceptions, canManageSchedules, lateReportLink } from '@/lib/workSchedules';
+import { loadScheduleContext } from '@/lib/workScheduleActions';
 
 const ALLOWED_ROLES = ['admin', 'super_admin', 'payroll_admin', 'controller', 'project_manager', 'shop_manager'];
 const ACTIVE_PROJECT_STATUSES = ['awarded', 'engineering', 'fabrication', 'erection'];
@@ -73,7 +74,7 @@ export default function PayrollHours() {
   const [equipmentLogs, setEquipmentLogs] = useState([]);
   const [fleetAssets, setFleetAssets] = useState([]);
   const [company, setCompany] = useState(null);
-  const [workSchedules, setWorkSchedules] = useState([]);
+  const [workSchedules, setWorkSchedules] = useState({ schedules: [], weeks: [] });
 
   const [anchorDate, setAnchorDate] = useState(todayStr());
   const [departmentFilter, setDepartmentFilter] = useState('all');
@@ -135,7 +136,7 @@ export default function PayrollHours() {
       setEquipmentLogs(equipLogs);
       setFleetAssets(assets);
       setCompany(effectiveCompany);
-      db.entities.WorkSchedule.list('name', 200).then(setWorkSchedules).catch(() => setWorkSchedules([]));
+      loadScheduleContext().then(setWorkSchedules);
     } catch (e) {
       console.error('Failed to load hours-at-a-glance data', e);
     } finally {
@@ -160,8 +161,8 @@ export default function PayrollHours() {
   // Late / lunch flags per employee per day against their work schedule.
   const attendanceFlags = useMemo(() => {
     const map = new Map();
-    if (!workSchedules.length) return map;
-    attendanceExceptions({ punches: allPunches, employees, schedules: workSchedules, from: weekDays[0].date, to: weekDays[6].date })
+    if (!workSchedules.schedules.length && !workSchedules.weeks.length) return map;
+    attendanceExceptions({ punches: allPunches, employees, ...workSchedules, from: weekDays[0].date, to: weekDays[6].date })
       .forEach((r) => { if (r.flags.length) map.set(`${r.employeeId}|${r.date}`, r); });
     return map;
   }, [allPunches, employees, workSchedules, weekDays]);

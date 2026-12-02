@@ -27,30 +27,27 @@ import ModuleLocked from '@/components/shared/ModuleLocked';
 import { syncShopPieces } from '@/lib/shopPieceSync';
 import { laborMinutes } from '@/lib/laborAllocation';
 import { closeStationLogs } from '@/lib/shopLaborClose';
-import { parseHM, FALLBACK_SHIFT_END } from '@/lib/workSchedules';
+import { parseHM, FALLBACK_SHIFT_END, shiftNameAt } from '@/lib/workSchedules';
+import { loadScheduleContext } from '@/lib/workScheduleActions';
 
 const REFRESH_INTERVAL_MS = 45000;
 
-// "1st Shift" until the company default schedule's end (Admin → Work
-// Schedules), "2nd Shift" after; 5 PM when no schedule is set up. An
-// overnight default schedule is "1st Shift" from its start until its end.
-const currentShiftLabel = (now, sched) => {
+// The shift running now from this week's schedule (Admin → Work Schedules,
+// up to 3 a day), "Between shifts" when none is. With no schedule set up:
+// "1st Shift" until 5 PM, "2nd Shift" after.
+const currentShiftLabel = (now, ctx) => {
+  if (ctx && (ctx.schedules.length || ctx.weeks.length)) return shiftNameAt(ctx, now) || 'Between shifts';
   const nowMin = now.getHours() * 60 + now.getMinutes();
-  const endMin = parseHM(sched?.end_time) ?? parseHM(FALLBACK_SHIFT_END);
-  const startMin = parseHM(sched?.start_time);
-  const onFirst = startMin != null && endMin <= startMin ? (nowMin >= startMin || nowMin < endMin) : nowMin < endMin;
-  return onFirst ? '1st Shift' : '2nd Shift';
+  return nowMin < parseHM(FALLBACK_SHIFT_END) ? '1st Shift' : '2nd Shift';
 };
 
 export default function ShopFloorCommandCenter() {
   useDocumentTitle('SteelOS — Shop Floor Command Center');
   const { toast } = useToast();
   const [allPieces, setAllPieces] = useState([]);
-  const [defaultSchedule, setDefaultSchedule] = useState(null);
+  const [scheduleCtx, setScheduleCtx] = useState(null);
   useEffect(() => {
-    db.entities.WorkSchedule.list('name', 200)
-      .then((rows) => setDefaultSchedule(rows.find((r) => r.is_default) || null))
-      .catch(() => setDefaultSchedule(null));
+    loadScheduleContext().then(setScheduleCtx).catch(() => setScheduleCtx(null));
   }, []);
   const [allStationLogs, setAllStationLogs] = useState([]);
   const [pieceMarks, setPieceMarks] = useState([]);
@@ -406,7 +403,7 @@ export default function ShopFloorCommandCenter() {
       <div className="flex items-center justify-between border-b border-neutral-700 pb-4">
         <div>
           <p className="text-2xl font-bold">{now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</p>
-          <p className="text-lg text-neutral-400">{currentShiftLabel(now, defaultSchedule)}</p>
+          <p className="text-lg text-neutral-400">{currentShiftLabel(now, scheduleCtx)}</p>
         </div>
         <div className="flex items-center gap-3">
           <Clock className="w-8 h-8 text-primary" />

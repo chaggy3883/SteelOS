@@ -40,7 +40,8 @@ import ShopPieceBlueprint from '@/components/shop/ShopPieceBlueprint';
 import AssemblyPartsTable from '@/components/projects/AssemblyPartsTable';
 import InspectionQueuePanel, { STAGE_LABEL } from '@/components/shop-floor/InspectionQueuePanel';
 import { laborMinutes, workerDayTieOut } from '@/lib/laborAllocation';
-import { scheduleForEmployee, shiftEndFor } from '@/lib/workSchedules';
+import { shiftEndAt } from '@/lib/workSchedules';
+import { loadScheduleContext } from '@/lib/workScheduleActions';
 import { closeStationLogs } from '@/lib/shopLaborClose';
 import { notifyUsersByRole } from '@/lib/notifyRoles';
 import {
@@ -316,7 +317,7 @@ export default function ShopFabrication() {
       if (failSafeLogs.length > 0) {
         const [workers, workSchedules] = await Promise.all([
           db.entities.employees.list('-created_date', 5000).catch(() => []),
-          db.entities.WorkSchedule.list('name', 500).catch(() => []),
+          loadScheduleContext(),
         ]);
         // The tablet's typed ID is the employee number (sometimes "EMP-n").
         const byNumber = new Map();
@@ -326,7 +327,7 @@ export default function ShopFabrication() {
         });
         const endTimes = new Map(failSafeLogs.map((log) => {
           const worker = byNumber.get(String(log.employee_id || '').trim()) || null;
-          return [log.id, shiftEndFor(scheduleForEmployee(worker, workSchedules), log.start_time).toISOString()];
+          return [log.id, shiftEndAt({ employee: worker, ...workSchedules }, log.start_time).toISOString()];
         }));
         const fixed = await closeStationLogs(failSafeLogs, { status: 'Paused', endTimes, autoPaused: true, elapsedFloor: 0, knownLogs: logsData });
         const fixedIds = new Set(fixed.map((f) => f.id));

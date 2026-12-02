@@ -11,6 +11,7 @@ import { useAuth } from '@/lib/AuthContext';
 import { getEffectiveRule } from '@/lib/payrollRules';
 import { allocateLaborToJobs } from '@/lib/payrollEngine';
 import { attendanceExceptions, summarizeExceptions, canManageSchedules, lateReportLink } from '@/lib/workSchedules';
+import { loadScheduleContext } from '@/lib/workScheduleActions';
 
 const STATUS_STYLES = {
   unsubmitted: 'bg-gray-500/10 text-gray-500 border-gray-500/20',
@@ -38,7 +39,7 @@ export default function TimecardsPanel({ employees, payPeriods, payrollRules }) 
   const [overrideReason, setOverrideReason] = useState('');
   // Time clock punches + work schedules → late / lunch flags for the period.
   const [punches, setPunches] = useState([]);
-  const [workSchedules, setWorkSchedules] = useState([]);
+  const [workSchedules, setWorkSchedules] = useState({ schedules: [], weeks: [] });
 
   useEffect(() => { load(); }, []);
   useEffect(() => { if (payPeriods.length > 0 && !periodId) setPeriodId(payPeriods[0].id); }, [payPeriods]);
@@ -58,7 +59,7 @@ export default function TimecardsPanel({ employees, payPeriods, payrollRules }) 
       setLockedPeriodIds(new Set(lockedRuns.map((r) => r.pay_period_id)));
       Promise.all([
         db.entities.attendance_punches.list('-punch_time', 20000).catch(() => []),
-        db.entities.WorkSchedule.list('name', 200).catch(() => []),
+        loadScheduleContext(),
       ]).then(([p, s]) => { setPunches(p); setWorkSchedules(s); });
     } catch (e) {
       toast({ title: 'Unable to load timecards', variant: 'destructive' });
@@ -81,8 +82,8 @@ export default function TimecardsPanel({ employees, payPeriods, payrollRules }) 
   };
 
   const attendanceByEmployee = useMemo(() => {
-    if (!period || !workSchedules.length) return new Map();
-    const rows = attendanceExceptions({ punches, employees, schedules: workSchedules, from: `${period.period_start}T00:00:00`, to: `${period.period_end}T00:00:00` });
+    if (!period || (!workSchedules.schedules.length && !workSchedules.weeks.length)) return new Map();
+    const rows = attendanceExceptions({ punches, employees, ...workSchedules, from: `${period.period_start}T00:00:00`, to: `${period.period_end}T00:00:00` });
     return new Map(summarizeExceptions(rows).map((s) => [s.employeeId, s]));
   }, [period, punches, employees, workSchedules]);
   const canOpenReport = canManageSchedules(user?.roles || user?.user?.roles);

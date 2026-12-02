@@ -7,7 +7,8 @@ import { computeOvertimeForClockOut, resolveLaborScaleFromCategory, computeMulti
 import { getPayrollRateScalesCents } from '@/lib/burdenedLabor';
 import { isMobileDevice, captureLocationCoordinates } from '@/lib/mobilePunch';
 import { normalizeTargetMinutes } from '@/lib/shopOpsMetrics';
-import { scheduleForEmployee, scheduleSnapshot, lateMinutesFor, scheduledDay } from '@/lib/workSchedules';
+import { daySchedule, scheduleSnapshot, lateMinutesFor, scheduledDay } from '@/lib/workSchedules';
+import { loadScheduleContextWithThisWeek } from '@/lib/workScheduleActions';
 import { hasFullEmployeeAccess } from '@/lib/employeesApi';
 import { isEmployeeActive, DEACTIVATION_MESSAGE } from '@/lib/employeeAuth';
 import {
@@ -100,9 +101,10 @@ export default function EmployeeCenter() {
   const [projects, setProjects] = useState([]);
   const [costCodes, setCostCodes] = useState([]);
   const [punches, setPunches] = useState([]);
-  // The company's work schedules — today's shift line under the punch
-  // buttons, and the snapshot stamped on the day's first clock-in.
-  const [workSchedules, setWorkSchedules] = useState([]);
+  // The company's work schedules and this week's schedule — today's shift
+  // line under the punch buttons, and the snapshot stamped on the day's
+  // first clock-in.
+  const [workSchedules, setWorkSchedules] = useState({ schedules: [], weeks: [] });
   const [selectedProjectId, setSelectedProjectId] = useState('');
   const [laborCategory, setLaborCategory] = useState('');
 
@@ -247,7 +249,7 @@ export default function EmployeeCenter() {
     // Idempotent (see ptoEngine's policy_year_end comparison), so it's safe
     // to run on every login rather than only the first one after the date.
     await runAnniversaryRenewalCheckForEmployee(employeeRecord).catch(() => {});
-    db.entities.WorkSchedule.list('name', 200).then(setWorkSchedules).catch(() => setWorkSchedules([]));
+    loadScheduleContextWithThisWeek().then(setWorkSchedules).catch(() => setWorkSchedules({ schedules: [], weeks: [] }));
     const [punchData, leaveData, payrollData, expenseData, balanceData, lockedRuns, allPeriods, bankAccounts, employeeLines, employeeTaxWithholdings, employeeDeductions, employerTaxRules, reports] = await Promise.all([
       db.entities.attendance_punches.filter({ employee_id: employeeId }, '-created_date', 200),
       db.entities.time_off_requests.filter({ employee_id: employeeId }, '-created_date', 100),
@@ -478,8 +480,8 @@ export default function EmployeeCenter() {
     let lateBy = 0;
     const todayKey = new Date(punch_time).toDateString();
     if (punchType === 'Clock_In' && !punches.some((p) => p.punch_type === 'Clock_In' && new Date(p.punch_time).toDateString() === todayKey)) {
-      const schedules = await db.entities.WorkSchedule.list('name', 200).catch(() => workSchedules);
-      const sched = scheduleForEmployee(employee, schedules);
+      const ctx = await loadScheduleContextWithThisWeek().catch(() => workSchedules);
+      const sched = daySchedule({ employee, date: punch_time, ...ctx });
       if (sched) {
         payload.schedule_snapshot = scheduleSnapshot(sched);
         payload.late_minutes = lateMinutesFor(sched, punch_time);
@@ -973,7 +975,7 @@ export default function EmployeeCenter() {
               )}
 
               {(() => {
-                const today = scheduledDay(scheduleForEmployee(employee, workSchedules), new Date());
+                const today = scheduledDay(daySchedule({ employee, date: new Date(), ...workSchedules }), new Date());
                 if (!today) return null;
                 const t = (d) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
                 return (

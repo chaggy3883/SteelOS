@@ -88,6 +88,7 @@ const createLocalApi = () => ({
     time_off_requests: lazyEntity('time_off_requests'),
     PtoPolicy: lazyEntity('PtoPolicy'),
     WorkSchedule: lazyEntity('WorkSchedule'),
+    WeekSchedule: lazyEntity('WeekSchedule'),
     TagPrintJob: lazyEntity('TagPrintJob'),
     EmployeePtoPolicy: lazyEntity('EmployeePtoPolicy'),
     PtoBalance: lazyEntity('PtoBalance'),

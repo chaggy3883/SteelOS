@@ -4,6 +4,7 @@ import { isEmployeeActive, DEACTIVATION_MESSAGE } from '@/lib/employeeAuth';
 import { SHAPE_CLASSES } from '@/data/steelShapeSelector';
 import { SERVICE_SCHEDULE_SEEDS } from '@/lib/serviceScheduleSeedData';
 import { buildShopStationConfig, inspectionGateBlock } from '@/lib/shopStations';
+import { weekLockViolation, isDayLocked, DAYS as WEEK_DAYS } from '@/lib/workSchedules';
 import { LEGACY_RIGGING_CATEGORY_MAP } from '@/lib/riggingAssetTypes';
 import MATERIAL_CATALOG_SEED from '@/data/materialCatalogSeed.json';
 import { checkCatalogWrite } from '@/lib/materialCatalogRoles';
@@ -3418,6 +3419,7 @@ const TENANT_SCOPED_ENTITIES = [
   'TimeEntry',
   'Timecard',
   'WorkSchedule',
+  'WeekSchedule',
   'TagPrintJob',
   'TmLaborEstimateLineItem',
   'TmLaborRate',
@@ -3627,6 +3629,22 @@ const enforcePaintStationLock = (entityName, data) => {
     overrides: store.manager_overrides || [],
   }, buildShopStationConfig(settingRow));
   if (block) throw new Error(`${block.title}. ${block.message}`);
+};
+
+// A week's work schedule (WeekSchedule) is HR's record of what each day was
+// scheduled as: today and earlier days can't change, the change history can
+// only grow, and a week with any such day can't be deleted. Enforced here,
+// at the write, so no screen can get around it (workSchedules.js).
+const enforceWeekScheduleLock = (entityName, before, after) => {
+  if (entityName !== 'WeekSchedule') return;
+  if (after === null) {
+    if (before?.week_start && WEEK_DAYS.some((d) => isDayLocked(before.week_start, d.key))) {
+      throw new Error('This week has already started, so its schedule is kept for the record and cannot be deleted.');
+    }
+    return;
+  }
+  const problem = weekLockViolation(before, after);
+  if (problem) throw new Error(problem);
 };
 
 // Material catalog writes (MaterialShapeType / MaterialSizeOption /
@@ -4017,6 +4035,7 @@ export const createEntityApi = (entityName) => {
       assertTenantAccess(entityName, collection[index]);
       assertAuditLogMutationAllowed(data);
       enforcePaintStationLock(entityName, { ...collection[index], ...data });
+      enforceWeekScheduleLock(entityName, collection[index], { ...collection[index], ...data });
       enforceMaterialCatalogWrite(entityName, 'update', collection[index], data);
       const before = collection[index];
       const updated = normalizeRecord(entityName, { ...before, ...data, id, updated_date: new Date().toISOString() });
@@ -4044,6 +4063,7 @@ export const createEntityApi = (entityName) => {
       }
       assertTenantAccess(entityName, collection[index]);
       enforceMaterialCatalogWrite(entityName, 'delete', collection[index], {});
+      enforceWeekScheduleLock(entityName, collection[index], null);
       const before = collection[index];
       // A standard catalog row would come straight back from the seed, so
       // deleting one leaves a tombstone that hides it for this company.
@@ -4067,7 +4087,7 @@ export const createEntityApi = (entityName) => {
     // times. Only for plain (non-catalog, non-ledger) entities; audited like
     // delete(). Returns how many were removed.
     async deleteMany(filters = {}) {
-      if (CATALOG_SEED_ENTITIES.has(entityName) || ['inventory_transactions', 'AuditLog'].includes(entityName)) {
+      if (CATALOG_SEED_ENTITIES.has(entityName) || ['inventory_transactions', 'AuditLog', 'WeekSchedule'].includes(entityName)) {
         throw new Error(`deleteMany is not available for ${entityName}`);
       }
       const doomed = applyTenantScope(entityName, collection).filter((item) => !item._deleted && matchesFilters(item, filters));
@@ -4095,6 +4115,7 @@ export const createEntityApi = (entityName) => {
       }
       const scoped = applyTenantScope(entityName, collection).filter((item) => !item._deleted);
       scoped.filter((item) => matchesFilters(item, filters)).forEach((item) => enforceMaterialCatalogWrite(entityName, 'update', item, update));
+      scoped.filter((item) => matchesFilters(item, filters)).forEach((item) => enforceWeekScheduleLock(entityName, item, { ...item, ...update }));
       let changed = 0;
       const auditEntries = [];
       scoped.forEach((item) => {
@@ -4156,6 +4177,7 @@ export const createEntityApi = (entityName) => {
         assertTenantAccess(entityName, collection[index]);
         assertAuditLogMutationAllowed(data);
         enforceMaterialCatalogWrite(entityName, 'update', collection[index], data);
+        enforceWeekScheduleLock(entityName, collection[index], { ...collection[index], ...data });
         const before = collection[index];
         const updated = normalizeRecord(entityName, { ...before, ...data, id, updated_date: now });
         collection[index] = updated;
