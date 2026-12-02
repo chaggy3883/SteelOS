@@ -181,6 +181,11 @@
       "description": "This company's standard Project Handoff checklist that new turnover records start from (Admin > Turnover Meeting). null = the SteelOS stock list (DEFAULT_CHECKLIST in turnoverReviewShared.js)."
     },
     "stock_setup_loaded_at": { "type": ["string", "null"], "format": "date-time", "description": "When the SteelOS stock setup (src/lib/stockSetup.js) was last loaded into this company." },
+    "label_printers": {
+      "type": ["array", "null"],
+      "items": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" }, "kind": { "type": "string", "enum": ["sticker", "kettle"] }, "location": { "type": "string" }, "output": { "type": "string", "enum": ["pdf", "csv"] } } },
+      "description": "The company's label printers (Admin → Piece Labels): sticker printers for Standard QR Labels / Kit List tags, kettle tag printers (e.g. LabeLase) for Galvanized QR Labels. output 'csv' = the printer's own software (LabeLase Producer) imports a data file; 'pdf' = prints a PDF through its Windows driver. Tags can be queued to any of them (TagPrintJob)."
+    },
     "onboarding": {
       "type": ["object", "null"],
       "default": null,

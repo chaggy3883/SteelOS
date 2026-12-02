@@ -3417,6 +3417,7 @@ const TENANT_SCOPED_ENTITIES = [
   'TimeEntry',
   'Timecard',
   'WorkSchedule',
+  'TagPrintJob',
   'TmLaborEstimateLineItem',
   'TmLaborRate',
   'TmMaterialLineItem',

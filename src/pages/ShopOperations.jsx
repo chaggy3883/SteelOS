@@ -16,9 +16,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import PageHeader from '@/components/ui/PageHeader';
 import { useToast } from '@/components/ui/use-toast';
-import { AlertTriangle, Zap, PackageX, Gauge, Plus, Printer, FileSearch, Factory, LayoutDashboard } from 'lucide-react';
+import { AlertTriangle, Zap, PackageX, Gauge, Plus, Printer, FileSearch, Factory, LayoutDashboard, Flame } from 'lucide-react';
 import ShopPiecesInShop from '@/components/shop/ShopPiecesInShop';
 import ShopOverviewTab from '@/components/shop/ShopOverviewTab';
+import GalvanizingPanel from '@/components/shop/GalvanizingPanel';
+import TagPrintStation from '@/components/barcode-printing/TagPrintStation';
 import ShopDrawingBrowser from '@/components/shop/ShopDrawingBrowser';
 import LabelPrintingPanel from '@/components/barcode-printing/LabelPrintingPanel';
 import PieceReceivingQueue from '@/components/barcode-printing/PieceReceivingQueue';
@@ -247,6 +249,7 @@ export default function ShopOperations() {
           <TabsTrigger value="radar">Bottleneck Radar</TabsTrigger>
           <TabsTrigger value="material">Material &amp; Overrides</TabsTrigger>
           <TabsTrigger value="labels" className="gap-1.5"><Printer className="w-3.5 h-3.5" />Label Printing</TabsTrigger>
+          <TabsTrigger value="galvanizing" className="gap-1.5"><Flame className="w-3.5 h-3.5" />Galvanizing</TabsTrigger>
           <TabsTrigger value="in-shop" className="gap-1.5"><Factory className="w-3.5 h-3.5" />Pieces in the Shop</TabsTrigger>
           <TabsTrigger value="drawings" className="gap-1.5"><FileSearch className="w-3.5 h-3.5" />Drawings</TabsTrigger>
         </TabsList>
@@ -458,7 +461,12 @@ export default function ShopOperations() {
           </div>
         </TabsContent>
 
+        <TabsContent value="galvanizing" className="space-y-4">
+          <GalvanizingPanel projects={projects} />
+        </TabsContent>
+
         <TabsContent value="labels" className="space-y-4">
+          <TagPrintStation />
           <PieceReceivingQueue pieces={pieces} projects={projects} onReload={loadAll} />
           <QrExportQueue pieces={pieces} projects={projects} company={company} onReload={loadAll} />
           <LabelPrintingPanel

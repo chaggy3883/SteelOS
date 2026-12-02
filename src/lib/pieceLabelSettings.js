@@ -10,6 +10,9 @@ export const LABEL_SIZE_PRESETS = [
   { key: '4x6', widthIn: 4, heightIn: 6, label: '4" x 6"' },
   { key: '3x2', widthIn: 3, heightIn: 2, label: '3" x 2"' },
   { key: '2.25x1.25', widthIn: 2.25, heightIn: 1.25, label: '2.25" x 1.25"' },
+  // 3"-wide metal kettle tags (e.g. a LabeLase 1000).
+  { key: '3x1.5', widthIn: 3, heightIn: 1.5, label: '3" x 1.5" (metal tag)' },
+  { key: '3x2.5', widthIn: 3, heightIn: 2.5, label: '3" x 2.5" (metal tag)' },
 ];
 
 // Fields in print order. `group` is where they sit on the label.
@@ -58,6 +61,7 @@ export function normalizePieceLabelSettings(raw) {
     fields,
     uppercase: s.uppercase !== false,
     kit_tag: normalizeKitTagSettings(s),
+    galv_tag: normalizeGalvTagSettings(s),
   };
 }
 
@@ -80,4 +84,19 @@ export function normalizeKitTagSettings(pieceLabelSettings) {
 export function labelSizeText(settings) {
   const s = normalizePieceLabelSettings(settings);
   return `${s.width_in}" x ${s.height_in}"`;
+}
+
+// Galvanized QR Label (kettle tag, src/lib/galvTagPdf.js) — stored at
+// Company.piece_label_settings.galv_tag. 3" x 1.5" metal tag unless set.
+export const DEFAULT_GALV_TAG_SETTINGS = { size_key: '3x1.5', width_in: 3, height_in: 1.5 };
+export function normalizeGalvTagSettings(pieceLabelSettings) {
+  const r = pieceLabelSettings && typeof pieceLabelSettings === 'object' ? pieceLabelSettings : {};
+  const k = r.galv_tag && typeof r.galv_tag === 'object' ? r.galv_tag : {};
+  const sizeKey = k.size_key || (k.width_in == null && k.height_in == null ? DEFAULT_GALV_TAG_SETTINGS.size_key : 'custom');
+  const preset = LABEL_SIZE_PRESETS.find((p) => p.key === sizeKey);
+  return {
+    size_key: preset ? preset.key : 'custom',
+    width_in: preset ? preset.widthIn : clampIn(k.width_in, DEFAULT_GALV_TAG_SETTINGS.width_in),
+    height_in: preset ? preset.heightIn : clampIn(k.height_in, DEFAULT_GALV_TAG_SETTINGS.height_in),
+  };
 }

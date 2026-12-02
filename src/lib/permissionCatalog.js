@@ -107,6 +107,7 @@ export const PERMISSION_CATALOG = [
     { key: 'tab:/shop-operations:bottleneck-radar', label: 'Bottleneck Radar' },
     { key: 'tab:/shop-operations:material-overrides', label: 'Material & Overrides' },
     { key: 'tab:/shop-operations:label-printing', label: 'Label Printing' },
+    { key: 'tab:/shop-operations:galvanizing', label: 'Galvanizing' },
   ] },
   { key: 'module:/detailer-imports', label: 'Detailer Imports', category: 'Shop Floor' },
   { key: 'module:/shipping', label: 'Shipping', category: 'Shipping & Logistics', tabs: [

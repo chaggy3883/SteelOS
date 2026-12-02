@@ -24,6 +24,7 @@ export const TIMING_EVENT_TYPES = [
   'start', 'complete', 'hold', 'resume',
   'qr_created', 'received', 'start_work', 'ready_for_inspection', 'inspection_pass', 'inspection_fail', 'scan_generic',
   'work_paused', 'work_resumed', 'arrived', 'kitted',
+  'galv_tag_printed', 'galv_sent', 'galv_returned',
 ];
 
 const startOfWeek = (date) => {

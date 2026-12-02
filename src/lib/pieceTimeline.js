@@ -18,6 +18,9 @@ export const PIECE_LIFECYCLE_EVENT_LABELS = {
   work_resumed: 'Resumed From Pause',
   arrived: 'Moved to Station (Scanned)',
   kitted: 'Kitted (parts pulled)',
+  galv_tag_printed: 'Galvanized QR Label printed',
+  galv_sent: 'Sent to galvanizer',
+  galv_returned: 'Back from galvanizer',
 };
 
 export function pieceEventLabel(eventType) {

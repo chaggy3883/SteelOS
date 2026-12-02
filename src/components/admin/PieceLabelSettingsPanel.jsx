@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Loader2, PackageCheck, Tag } from 'lucide-react';
+import { Flame, Loader2, PackageCheck, Plus, Printer, Tag, X } from 'lucide-react';
+import { normalizePrinters, newPrinter, PRINTER_KIND_LABEL } from '@/lib/tagPrinting';
 import { db } from '@/api/apiClient';
 import { getEffectiveCompany } from '@/lib/tenantContext';
 import { Button } from '@/components/ui/button';
@@ -18,6 +19,7 @@ export default function PieceLabelSettingsPanel() {
   const { toast } = useToast();
   const [company, setCompany] = useState(null);
   const [form, setForm] = useState(() => normalizePieceLabelSettings(null));
+  const [printers, setPrinters] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -26,6 +28,7 @@ export default function PieceLabelSettingsPanel() {
       .then((c) => {
         setCompany(c);
         setForm(normalizePieceLabelSettings(c?.piece_label_settings));
+        setPrinters(normalizePrinters(c?.label_printers));
       })
       .catch(() => setCompany(null))
       .finally(() => setLoading(false));
@@ -50,10 +53,12 @@ export default function PieceLabelSettingsPanel() {
     const settings = normalizePieceLabelSettings(form);
     setSaving(true);
     try {
-      const updated = await db.entities.Company.update(company.id, { piece_label_settings: settings });
+      const cleanPrinters = normalizePrinters(printers);
+      const updated = await db.entities.Company.update(company.id, { piece_label_settings: settings, label_printers: cleanPrinters });
       setCompany(updated);
       setForm(settings);
-      toast({ title: `Label settings saved — piece ${settings.width_in}" x ${settings.height_in}", kit tag ${settings.kit_tag.width_in}" x ${settings.kit_tag.height_in}"` });
+      setPrinters(cleanPrinters);
+      toast({ title: 'Label settings saved', description: `Sticker ${settings.width_in}" x ${settings.height_in}", kit tag ${settings.kit_tag.width_in}" x ${settings.kit_tag.height_in}", kettle tag ${settings.galv_tag.width_in}" x ${settings.galv_tag.height_in}" — ${cleanPrinters.length} printer${cleanPrinters.length === 1 ? '' : 's'}.` });
     } catch (e) {
       toast({ title: 'Unable to save label settings', description: e?.message, variant: 'destructive' });
     } finally {
@@ -154,6 +159,72 @@ export default function PieceLabelSettingsPanel() {
             </div>
           </div>
         )}
+      </div>
+
+      <div className="space-y-2 border-t border-border pt-5" data-galv-tag-settings>
+        <h4 className="font-semibold flex items-center gap-2"><Flame className="w-4 h-4 text-primary" />Galvanized QR Label (kettle tag)</h4>
+        <p className="text-xs text-muted-foreground">
+          The metal tag wired to a piece before it goes to the galvanizer. It carries the piece's own QR code (the same as its sticker),
+          one tag per part for small parts. Printed at Paint, from Label Printing, or from Project → Pieces.
+        </p>
+        <Label>Kettle tag size</Label>
+        <div className="flex flex-wrap gap-2">
+          {LABEL_SIZE_PRESETS.map((p) => (
+            <Button key={p.key} type="button" size="sm" variant={form.galv_tag.size_key === p.key ? 'default' : 'outline'}
+              onClick={() => setForm((f) => ({ ...f, galv_tag: { size_key: p.key, width_in: p.widthIn, height_in: p.heightIn } }))}>
+              {p.label}
+            </Button>
+          ))}
+          <Button type="button" size="sm" variant={form.galv_tag.size_key === 'custom' ? 'default' : 'outline'}
+            onClick={() => setForm((f) => ({ ...f, galv_tag: { ...f.galv_tag, size_key: 'custom' } }))}>Custom</Button>
+        </div>
+        {form.galv_tag.size_key === 'custom' && (
+          <div className="flex items-end gap-3 pt-2">
+            <div>
+              <Label className="text-xs">Width (in)</Label>
+              <Input type="number" step="0.25" min={MIN_LABEL_IN} max={MAX_LABEL_IN} value={form.galv_tag.width_in}
+                onChange={(e) => setForm((f) => ({ ...f, galv_tag: { ...f.galv_tag, width_in: e.target.value } }))} className="h-8 w-24 mt-1" />
+            </div>
+            <span className="pb-2 text-muted-foreground">x</span>
+            <div>
+              <Label className="text-xs">Height (in)</Label>
+              <Input type="number" step="0.25" min={MIN_LABEL_IN} max={MAX_LABEL_IN} value={form.galv_tag.height_in}
+                onChange={(e) => setForm((f) => ({ ...f, galv_tag: { ...f.galv_tag, height_in: e.target.value } }))} className="h-8 w-24 mt-1" />
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-2 border-t border-border pt-5" data-printer-settings>
+        <h4 className="font-semibold flex items-center gap-2"><Printer className="w-4 h-4 text-primary" />Printers</h4>
+        <p className="text-xs text-muted-foreground">
+          Every label printer you have, of either kind. A tag can be sent to any of them from anywhere in SteelOS and printed from its
+          queue (Shop Management → Label Printing). Kettle tag printers that use their own software (like LabeLase Producer) take a CSV.
+        </p>
+        {printers.length === 0 && <p className="text-sm text-muted-foreground">No printers added — tags print from the computer you're on.</p>}
+        {printers.map((p, i) => (
+          <div key={p.id} className="grid gap-2 sm:grid-cols-[1fr_1fr_170px_150px_auto] items-center">
+            <Input value={p.name} placeholder="Name, e.g. Paint kettle printer" aria-label={`Printer ${i + 1} name`}
+              onChange={(e) => setPrinters((list) => list.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} className="h-8" />
+            <Input value={p.location} placeholder="Where, e.g. Paint booth" aria-label={`Printer ${i + 1} location`}
+              onChange={(e) => setPrinters((list) => list.map((x, j) => (j === i ? { ...x, location: e.target.value } : x)))} className="h-8" />
+            <select value={p.kind} aria-label={`Printer ${i + 1} kind`} className="h-8 rounded-md border border-input bg-background px-2 text-sm"
+              onChange={(e) => setPrinters((list) => list.map((x, j) => (j === i ? { ...x, kind: e.target.value } : x)))}>
+              {Object.entries(PRINTER_KIND_LABEL).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+            </select>
+            <select value={p.output} aria-label={`Printer ${i + 1} output`} className="h-8 rounded-md border border-input bg-background px-2 text-sm"
+              onChange={(e) => setPrinters((list) => list.map((x, j) => (j === i ? { ...x, output: e.target.value } : x)))}>
+              <option value="pdf">Prints a PDF</option>
+              <option value="csv">Takes a CSV file</option>
+            </select>
+            <Button type="button" variant="ghost" size="icon" className="h-8 w-8" aria-label={`Remove ${p.name || 'printer'}`}
+              onClick={() => setPrinters((list) => list.filter((_, j) => j !== i))}><X className="w-4 h-4" /></Button>
+          </div>
+        ))}
+        <div className="flex gap-2">
+          <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={() => setPrinters((l) => [...l, newPrinter('sticker')])}><Plus className="w-3.5 h-3.5" />QR sticker printer</Button>
+          <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={() => setPrinters((l) => [...l, newPrinter('kettle')])}><Plus className="w-3.5 h-3.5" />Kettle tag printer</Button>
+        </div>
       </div>
 
       <Button onClick={handleSave} disabled={saving}>{saving ? 'Saving…' : 'Save label settings'}</Button>

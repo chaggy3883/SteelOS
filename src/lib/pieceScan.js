@@ -40,6 +40,14 @@ export function matchPieceByScan(pieces, scanValue, projectId) {
   const byQr = pieces.find((p) => scanValueMatches([p.qr_payload_string], norm));
   if (byQr) return { piece: byQr, ambiguous: false };
 
+  // A small part's galvanized kettle tag: the piece's QR + "-U07" (see
+  // galvTagCodes in galvanizing.js) — the part belongs to that piece.
+  const unit = norm.match(/^(.*)-u\d+$/);
+  if (unit) {
+    const byUnit = pieces.find((p) => scanValueMatches([p.qr_payload_string], unit[1]));
+    if (byUnit) return { piece: byUnit, ambiguous: false };
+  }
+
   // A typed serial number (e.g. HAN-000042) is unique per company, so it's
   // as unambiguous as the QR code itself.
   const bySerial = pieces.find((p) => p.serial_number && scanValueMatches([p.serial_number], norm));

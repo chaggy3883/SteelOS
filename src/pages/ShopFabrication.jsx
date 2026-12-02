@@ -27,6 +27,7 @@ import PrintableLabelSheet from '@/components/barcode-printing/PrintableLabelShe
 import { logStatusChange } from '@/lib/statusHistory';
 import { workflowStatusLabel } from '@/lib/pieceWorkflowStatus';
 import PieceTimeline from '@/components/shared/PieceTimeline';
+import GalvanizePrompt from '@/components/shop-floor/GalvanizePrompt';
 import { getEffectiveCompany, isSuperAdmin, isImpersonating } from '@/lib/tenantContext';
 import { hasModule } from '@/lib/moduleEntitlement';
 import ModuleLocked from '@/components/shared/ModuleLocked';
@@ -1211,6 +1212,10 @@ export default function ShopFabrication() {
                   <span className="flex items-center gap-1 text-xs text-red-600"><Ban className="w-3.5 h-3.5" />{workflowStatusLabel('Rejected')}</span>
                 )}
               </div>
+              {/* Paint: galvanized pieces get their kettle tag (Galvanized QR Label) here. */}
+              {(Number(selectedPiece.current_station_id) === 6 || Number(tabletStationId) === 6) && (
+                <GalvanizePrompt shopPiece={selectedPiece} project={projects.find((p) => p.id === selectedPiece.project_id) || null} />
+              )}
               <div className="border-t border-border pt-3">{renderRouteProgress(selectedPiece, false)}</div>
               <PieceTimeline pieceId={selectedPiece.id} className="border-t border-border pt-3" />
             </div>

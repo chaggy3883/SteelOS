@@ -1,0 +1,20 @@
+{
+  "name": "TagPrintJob",
+  "type": "object",
+  "description": "A tag waiting at (or printed on) one of the company's label printers — Company.label_printers. Lets one kettle tag printer (e.g. at Paint) print tags requested from the office, shipping or Label Printing. See src/lib/tagPrinting.js.",
+  "properties": {
+    "company_id": { "type": "string" },
+    "printer_id": { "type": "string", "description": "Company.label_printers[].id" },
+    "tag_kind": { "type": "string", "enum": ["standard", "galvanized", "kit"], "description": "Standard QR Label (sticker), Galvanized QR Label (kettle tag), or Kit List tag." },
+    "piece_mark_ids": { "type": "array", "items": { "type": "string" } },
+    "tag_count": { "type": "number", "description": "Physical tags in the job (small parts get one per part)." },
+    "summary": { "type": "string", "description": "e.g. 'JOB-26-008 B190-1, B190-2'" },
+    "requested_by": { "type": "string" },
+    "requested_at": { "type": "string", "format": "date-time" },
+    "source": { "type": "string", "description": "Where it was requested: paint, label_printing, galvanizing, pieces." },
+    "status": { "type": "string", "enum": ["queued", "printed", "canceled"], "default": "queued" },
+    "printed_at": { "type": ["string", "null"], "format": "date-time" },
+    "printed_by": { "type": ["string", "null"] }
+  },
+  "required": ["printer_id", "tag_kind", "piece_mark_ids", "status"]
+}

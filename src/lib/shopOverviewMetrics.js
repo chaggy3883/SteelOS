@@ -16,8 +16,8 @@ export const WINDOWS = [
 // A "scan" is a station / tag scan on the floor. Pairs that the same scan
 // writes twice (station clock start + complete, inspection results) aren't
 // counted again here — inspections have their own card.
-export const SCAN_EVENT_TYPES = ['arrived', 'start_work', 'start', 'scan_generic', 'received', 'kitted'];
-const EVENT_GROUP_LABEL = { received: 'Received / Jobsite', kitted: 'Kitted' };
+export const SCAN_EVENT_TYPES = ['arrived', 'start_work', 'start', 'scan_generic', 'received', 'kitted', 'galv_sent', 'galv_returned'];
+const EVENT_GROUP_LABEL = { received: 'Received / Jobsite', kitted: 'Kitted', galv_sent: 'Sent to galvanizer', galv_returned: 'Back from galvanizer' };
 
 export const NCR_CATEGORY_LABEL = {
   weld: 'Weld', dimension: 'Dimensions', finish: 'Finish / Paint', material: 'Material', assembly: 'Assembly', other: 'Other',
