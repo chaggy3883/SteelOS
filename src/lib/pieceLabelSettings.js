@@ -57,6 +57,23 @@ export function normalizePieceLabelSettings(raw) {
     height_in: heightIn,
     fields,
     uppercase: s.uppercase !== false,
+    kit_tag: normalizeKitTagSettings(s),
+  };
+}
+
+// Kit List tag (src/lib/kitListPdf.js) — its own label size, stored at
+// Company.piece_label_settings.kit_tag. 4" x 3" unless set. Takes the whole
+// piece_label_settings object (raw or normalized).
+export const DEFAULT_KIT_TAG_SETTINGS = { size_key: '4x3', width_in: 4, height_in: 3 };
+export function normalizeKitTagSettings(pieceLabelSettings) {
+  const r = pieceLabelSettings && typeof pieceLabelSettings === 'object' ? pieceLabelSettings : {};
+  const k = r.kit_tag && typeof r.kit_tag === 'object' ? r.kit_tag : {};
+  const sizeKey = k.size_key || (k.width_in == null && k.height_in == null ? DEFAULT_KIT_TAG_SETTINGS.size_key : 'custom');
+  const preset = LABEL_SIZE_PRESETS.find((p) => p.key === sizeKey);
+  return {
+    size_key: preset ? preset.key : 'custom',
+    width_in: preset ? preset.widthIn : clampIn(k.width_in, DEFAULT_KIT_TAG_SETTINGS.width_in),
+    height_in: preset ? preset.heightIn : clampIn(k.height_in, DEFAULT_KIT_TAG_SETTINGS.height_in),
   };
 }
 

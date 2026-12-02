@@ -19,6 +19,8 @@ import { resolvePieceRoute, routeSourceLabel, completedStationIdsFor, skippedSte
 import { RouteProgressStrip, StationHistoryDialog } from '@/components/shop-floor/RouteProgress';
 import { useStartWarningsPrompt } from '@/components/shop-floor/StartWarningsDialog';
 import { matchPieceByScan } from '@/lib/pieceScan';
+import { isKitPayload } from '@/lib/qrSerialization';
+import { findKitByScan, markKitsKitted } from '@/lib/kitting';
 import CameraQrScanner, { useIsTouchPrimaryDevice } from '@/components/shared/CameraQrScanner';
 import { LABEL_STOCK_SIZES, buildZplPayload } from '@/lib/zplLabels';
 import PrintableLabelSheet from '@/components/barcode-printing/PrintableLabelSheet';
@@ -652,6 +654,26 @@ export default function ShopFabrication() {
     if (!value) return;
     if (continuousScan) setScanValue('');
     const refocus = () => { if (continuousScan) setTimeout(() => scanInputRef.current?.focus(), 0); };
+
+    // A Kit List tag's QR (KIT-…) marks that assembly's kit pulled — ready
+    // for fabrication — instead of opening a piece.
+    if (isKitPayload(value)) {
+      const result = await findKitByScan(value).catch(() => null);
+      if (!result?.kit) {
+        toast({ title: 'Kit not found', description: 'That kit list tag does not match any assembly. Reprint it from Project → Pieces.', variant: 'destructive' });
+      } else if (result.alreadyKitted) {
+        const p = result.kit.first;
+        toast({ title: `Kit ${result.kit.mark} is already kitted`, description: p.kitted_at ? `Pulled ${new Date(p.kitted_at).toLocaleString()}${p.kitted_by ? ` by ${p.kitted_by}` : ''}.` : undefined });
+      } else {
+        const worker = employeeKey ? await findEmployeeByNumber(employeeKey).catch(() => null) : null;
+        const by = worker?.full_name || employeeKey || '';
+        await markKitsKitted([result.kit], { by });
+        toast({ title: `Kit ${result.kit.mark} kitted`, description: `${result.kit.copies} assembl${result.kit.copies === 1 ? 'y' : 'ies'} ready for fabrication${by ? ` — pulled by ${by}` : ''}.` });
+      }
+      refocus();
+      return;
+    }
+
     const { piece: found, ambiguous } = matchPieceByScan(pieces, value);
     if (ambiguous) {
       toast({ title: 'Multiple pieces match that piece mark', description: 'This piece mark exists on more than one project — scan the QR code instead of typing the piece mark.', variant: 'destructive' });

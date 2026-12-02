@@ -102,6 +102,7 @@ export const PERMISSION_CATALOG = [
     { key: 'tab:/shop-fabrication:pieces', label: 'Pieces' },
   ] },
   { key: 'module:/shop-operations', label: 'Shop Operations', category: 'Shop Floor', tabs: [
+    { key: 'tab:/shop-operations:overview', label: 'Overview' },
     { key: 'tab:/shop-operations:scheduler-matrix', label: 'Scheduler Matrix' },
     { key: 'tab:/shop-operations:bottleneck-radar', label: 'Bottleneck Radar' },
     { key: 'tab:/shop-operations:material-overrides', label: 'Material & Overrides' },

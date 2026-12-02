@@ -568,7 +568,14 @@ export default function PieceMarkPdfIntake({ project, pieces, phasingMode, seque
                       <td className="py-2 px-3 text-muted-foreground">{p.assembly || '—'}</td>
                       <td className="py-2 px-3">{p.material_grade || '—'}</td>
                       <td className="py-2 px-3 text-right">{p.weight_lbs ? `${p.weight_lbs} lbs` : '—'}</td>
-                      <td className="py-2 px-3"><StatusBadge status={p.status} /></td>
+                      <td className="py-2 px-3">
+                        <span className="inline-flex flex-wrap items-center gap-1">
+                          <StatusBadge status={p.status} />
+                          {p.kit_status === 'kitted' && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-green-500/10 text-green-700 dark:text-green-300 font-medium" title={`Kit pulled${p.kitted_at ? ` ${new Date(p.kitted_at).toLocaleString()}` : ''}${p.kitted_by ? ` by ${p.kitted_by}` : ''}`} data-kitted>Kitted</span>
+                          )}
+                        </span>
+                      </td>
                       <td className="py-2 px-3 text-right">
                         <button type="button" title="View attached drawings" className="text-muted-foreground hover:text-primary inline-flex" onClick={() => openDocsFor(p)}>
                           <Paperclip className="w-4 h-4" />
@@ -605,6 +612,7 @@ export default function PieceMarkPdfIntake({ project, pieces, phasingMode, seque
         pieces={selectedPieces}
         project={project}
         sequenceAreas={sequenceAreas || []}
+        onChanged={onReloadPieces}
       />
 
       <Dialog open={!!qrFor} onOpenChange={(o) => !o && setQrFor(null)}>

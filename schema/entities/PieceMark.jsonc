@@ -114,6 +114,10 @@
       "description": "Parts attached to the main member, per ONE assembly — same shape as main_member. Weights are calculated (AISC shapes / plate math); the detailer report gives assembly weights only (weight_lbs).",
       "items": { "type": "object" }
     },
+    "kit_qr_payload_string": { "type": ["string", "null"], "description": "Kit List tag QR (KIT-…), shared by every copy of one assembly kit — never equal to a piece QR (QR-…). Scanning it marks the kit pulled. See src/lib/kitList.js / kitting.js." },
+    "kit_status": { "type": ["string", "null"], "enum": ["kitted", null], "description": "'kitted' once the assembly's parts have been pulled and bundled, ready for fabrication." },
+    "kitted_at": { "type": ["string", "null"], "format": "date-time", "description": "When the kit was pulled (printed on the Kit List tag)." },
+    "kitted_by": { "type": ["string", "null"], "description": "Who pulled the kit (name or employee number)." },
     "detailer_batch_id": { "type": "string", "description": "DetailerImportBatch that created this piece (detailer removal detection)." },
     "serial_number": {
       "type": "string",

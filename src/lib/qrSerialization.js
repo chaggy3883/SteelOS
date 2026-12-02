@@ -20,3 +20,16 @@ export function generatePiecePayload(projectLabel, pieceMark) {
   const uniquePart = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   return `QR-${projectPart}-${markPart}-${uniquePart}`.toUpperCase();
 }
+
+// Kit list tag QR (one per assembly kit — see src/lib/kitList.js). Starts
+// with KIT- so it can never equal a piece QR (QR-…); a scan is routed to
+// kitting instead of to a piece. Same project + mark + time/random suffix
+// scheme as generatePiecePayload, so it's unique across projects too.
+export function generateKitPayload(projectLabel, assemblyMark) {
+  const projectPart = String(projectLabel || 'PROJ').replace(/\s+/g, '');
+  const markPart = String(assemblyMark || 'ASM').replace(/\s+/g, '');
+  const uniquePart = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  return `KIT-${projectPart}-${markPart}-${uniquePart}`.toUpperCase();
+}
+
+export const isKitPayload = (value) => /^KIT-/i.test(String(value || '').trim());

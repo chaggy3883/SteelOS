@@ -4,7 +4,7 @@ import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { db } from '@/api/apiClient';
 import {
   buildWeekColumns, buildCapacityMatrix, getStationBottlenecks, getStationDwellVariance, getStalePieces,
-  getEmployeeScorecards, getMaterialShortages, stationName, HEATMAP_COLOR,
+  getMaterialShortages, stationName, HEATMAP_COLOR,
   getVoidedShopPieceIds, excludeVoidedShopData,
 } from '@/lib/shopOpsMetrics';
 import { useShopStationConfig } from '@/lib/shopStationsStore';
@@ -16,8 +16,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import PageHeader from '@/components/ui/PageHeader';
 import { useToast } from '@/components/ui/use-toast';
-import { AlertTriangle, Zap, Users, PackageX, Gauge, Plus, Printer, FileSearch, Factory } from 'lucide-react';
+import { AlertTriangle, Zap, PackageX, Gauge, Plus, Printer, FileSearch, Factory, LayoutDashboard } from 'lucide-react';
 import ShopPiecesInShop from '@/components/shop/ShopPiecesInShop';
+import ShopOverviewTab from '@/components/shop/ShopOverviewTab';
 import ShopDrawingBrowser from '@/components/shop/ShopDrawingBrowser';
 import LabelPrintingPanel from '@/components/barcode-printing/LabelPrintingPanel';
 import PieceReceivingQueue from '@/components/barcode-printing/PieceReceivingQueue';
@@ -26,7 +27,6 @@ import { getEffectiveCompany, isSuperAdmin, isImpersonating } from '@/lib/tenant
 import { hasModule } from '@/lib/moduleEntitlement';
 import ModuleLocked from '@/components/shared/ModuleLocked';
 import { syncShopPieces } from '@/lib/shopPieceSync';
-import { laborMinutes } from '@/lib/laborAllocation';
 
 const emptyOverrideForm = () => ({ piece_id: '', override_type: 'Expedite_Part', authorized_by_mgr_id: '' });
 
@@ -191,7 +191,6 @@ export default function ShopOperations() {
     [stationLogs, pieces, pieceProductionLogs, bottlenecks, dwellThresholdPct]
   );
   const stalePieces = useMemo(() => getStalePieces(stationLogs, staleHours), [stationLogs, staleHours]);
-  const scorecards = useMemo(() => getEmployeeScorecards(stationLogs, qaInspections), [stationLogs, qaInspections]);
   const shortages = useMemo(() => getMaterialShortages(materialLines, purchaseOrders, receivingLogs), [materialLines, purchaseOrders, receivingLogs]);
 
   const updatePriorityWeight = async (schedule, value) => {
@@ -239,10 +238,11 @@ export default function ShopOperations() {
 
   return (
     <div className="p-4 md:p-6 space-y-4 animate-fade-in">
-      <PageHeader title="Shop Management & Operations" subtitle="Scheduler capacity heatmap, bottleneck radar, and emergency dispatch overrides" />
+      <PageHeader title="Shop Management & Operations" subtitle="Shop tracking overview, scheduler capacity heatmap, bottleneck radar, and emergency dispatch overrides" />
 
-      <Tabs defaultValue="scheduler">
-        <TabsList className="mb-4">
+      <Tabs defaultValue="overview">
+        <TabsList className="mb-4 flex-wrap h-auto">
+          <TabsTrigger value="overview" className="gap-1.5"><LayoutDashboard className="w-3.5 h-3.5" />Overview</TabsTrigger>
           <TabsTrigger value="scheduler">Scheduler Matrix</TabsTrigger>
           <TabsTrigger value="radar">Bottleneck Radar</TabsTrigger>
           <TabsTrigger value="material">Material &amp; Overrides</TabsTrigger>
@@ -250,6 +250,10 @@ export default function ShopOperations() {
           <TabsTrigger value="in-shop" className="gap-1.5"><Factory className="w-3.5 h-3.5" />Pieces in the Shop</TabsTrigger>
           <TabsTrigger value="drawings" className="gap-1.5"><FileSearch className="w-3.5 h-3.5" />Drawings</TabsTrigger>
         </TabsList>
+
+        <TabsContent value="overview" className="space-y-4">
+          <ShopOverviewTab pieces={pieces} stationLogs={stationLogs} projects={projects} qaInspections={qaInspections} employees={employees} />
+        </TabsContent>
 
         <TabsContent value="in-shop" className="space-y-4">
           <ShopPiecesInShop pieces={pieces} stationLogs={stationLogs} projects={projects} />
@@ -389,39 +393,7 @@ export default function ShopOperations() {
               );
             })}
           </div>
-
-          <div className="steel-card p-4">
-            <h4 className="font-semibold text-sm mb-3 flex items-center gap-2"><Users className="w-4 h-4 text-primary" />Employee Productivity Scorecards</h4>
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-border text-xs text-muted-foreground uppercase">
-                  <th className="text-left py-2">Employee</th>
-                  <th className="text-right py-2">Active Minutes</th>
-                  <th className="text-right py-2">Part Throughput</th>
-                  <th className="text-right py-2">QA Pass Rate</th>
-                </tr>
-              </thead>
-              <tbody>
-                {scorecards.map((sc) => (
-                  <tr
-                    key={sc.employee_id}
-                    onClick={() => openListDialog(
-                      `${employeeName(sc.employee_id)} — Station Log`,
-                      stationLogs
-                        .filter((log) => log.employee_id === sc.employee_id)
-                        .map((log) => ({ label: `${stationName(log.station_id)} — ${log.status}`, sublabel: `${Math.round(laborMinutes(log))}m • piece ${log.piece_id}` }))
-                    )}
-                    className="border-b border-border/50 hover:bg-muted/50 cursor-pointer"
-                  >
-                    <td className="py-2 font-mono">{employeeName(sc.employee_id)}</td>
-                    <td className="py-2 text-right">{sc.totalActiveMinutes}</td>
-                    <td className="py-2 text-right">{sc.partThroughput}</td>
-                    <td className="py-2 text-right">{sc.qaPassRatePct === null ? '—' : `${sc.qaPassRatePct}%`}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          {/* Employee scorecards moved to Overview → Top Employees (click an employee). */}
         </TabsContent>
 
         <TabsContent value="material" className="space-y-4">

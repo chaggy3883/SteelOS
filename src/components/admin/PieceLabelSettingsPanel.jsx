@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Loader2, Tag } from 'lucide-react';
+import { Loader2, PackageCheck, Tag } from 'lucide-react';
 import { db } from '@/api/apiClient';
 import { getEffectiveCompany } from '@/lib/tenantContext';
 import { Button } from '@/components/ui/button';
@@ -53,7 +53,7 @@ export default function PieceLabelSettingsPanel() {
       const updated = await db.entities.Company.update(company.id, { piece_label_settings: settings });
       setCompany(updated);
       setForm(settings);
-      toast({ title: `Piece labels saved — ${settings.width_in}" x ${settings.height_in}"` });
+      toast({ title: `Label settings saved — piece ${settings.width_in}" x ${settings.height_in}", kit tag ${settings.kit_tag.width_in}" x ${settings.kit_tag.height_in}"` });
     } catch (e) {
       toast({ title: 'Unable to save label settings', description: e?.message, variant: 'destructive' });
     } finally {
@@ -120,6 +120,40 @@ export default function PieceLabelSettingsPanel() {
           <Checkbox checked={form.uppercase} onCheckedChange={(v) => setForm((f) => ({ ...f, uppercase: v === true }))} />
           Print in capital letters
         </label>
+      </div>
+
+      <div className="space-y-2 border-t border-border pt-5" data-kit-tag-settings>
+        <h4 className="font-semibold flex items-center gap-2"><PackageCheck className="w-4 h-4 text-primary" />Kit List tag</h4>
+        <p className="text-xs text-muted-foreground">
+          The second label style: one tag per assembly listing its main member and every part pulled for it, with its own
+          kit QR code (scanning it marks the assembly kitted). Printed from Project → Pieces → Print labels → Kit List tags.
+        </p>
+        <Label>Kit tag size</Label>
+        <div className="flex flex-wrap gap-2">
+          {LABEL_SIZE_PRESETS.map((p) => (
+            <Button key={p.key} type="button" size="sm" variant={form.kit_tag.size_key === p.key ? 'default' : 'outline'}
+              onClick={() => setForm((f) => ({ ...f, kit_tag: { size_key: p.key, width_in: p.widthIn, height_in: p.heightIn } }))}>
+              {p.label}
+            </Button>
+          ))}
+          <Button type="button" size="sm" variant={form.kit_tag.size_key === 'custom' ? 'default' : 'outline'}
+            onClick={() => setForm((f) => ({ ...f, kit_tag: { ...f.kit_tag, size_key: 'custom' } }))}>Custom</Button>
+        </div>
+        {form.kit_tag.size_key === 'custom' && (
+          <div className="flex items-end gap-3 pt-2">
+            <div>
+              <Label className="text-xs">Width (in)</Label>
+              <Input type="number" step="0.25" min={MIN_LABEL_IN} max={MAX_LABEL_IN} value={form.kit_tag.width_in}
+                onChange={(e) => setForm((f) => ({ ...f, kit_tag: { ...f.kit_tag, width_in: e.target.value } }))} className="h-8 w-24 mt-1" />
+            </div>
+            <span className="pb-2 text-muted-foreground">x</span>
+            <div>
+              <Label className="text-xs">Height (in)</Label>
+              <Input type="number" step="0.25" min={MIN_LABEL_IN} max={MAX_LABEL_IN} value={form.kit_tag.height_in}
+                onChange={(e) => setForm((f) => ({ ...f, kit_tag: { ...f.kit_tag, height_in: e.target.value } }))} className="h-8 w-24 mt-1" />
+            </div>
+          </div>
+        )}
       </div>
 
       <Button onClick={handleSave} disabled={saving}>{saving ? 'Saving…' : 'Save label settings'}</Button>

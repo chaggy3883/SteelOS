@@ -17,6 +17,7 @@ export const PIECE_LIFECYCLE_EVENT_LABELS = {
   work_paused: 'Paused',
   work_resumed: 'Resumed From Pause',
   arrived: 'Moved to Station (Scanned)',
+  kitted: 'Kitted (parts pulled)',
 };
 
 export function pieceEventLabel(eventType) {
