@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/components/ui/use-toast';
 import { Loader2, Save, Plus, ArrowUp, ArrowDown, Archive, RotateCcw, X, Route as RouteIcon, Factory, ListChecks } from 'lucide-react';
-import { ROUTE_ITEM_TYPES, nextStationId } from '@/lib/shopStations';
+import { ROUTE_ITEM_TYPES, nextStationId, INSPECTION_GATE_OPTIONS, CERT_GATE_OPTIONS } from '@/lib/shopStations';
 import { useShopStationConfig, saveShopStationConfig } from '@/lib/shopStationsStore';
 import { newRouteId } from '@/lib/shopRoutes';
 
@@ -20,6 +20,9 @@ const selectClass = 'h-9 w-full rounded-md border border-input bg-background px-
 
 const stripStation = (s) => ({
   id: s.id, name: s.name, short_code: s.short_code, sort_order: s.sort_order, is_active: s.is_active, shop_floor_zone_id: s.shop_floor_zone_id || '',
+  // Station gates — saved as null (not left out) so "nothing required" sticks.
+  requires_inspection: s.requires_inspection || null,
+  required_cert: s.required_cert || null,
 });
 
 export default function ShopStationsPanel() {
@@ -180,6 +183,7 @@ export default function ShopStationsPanel() {
           <div>
             <h4 className="font-semibold text-sm">Step 1 — Your stations</h4>
             <p className="text-xs text-muted-foreground">Top to bottom is the order pieces normally move through the shop. Use the arrows to reorder. Retired stations disappear from scan screens but keep all their history.</p>
+            <p className="text-xs text-muted-foreground mt-1">Each station's rules — an inspection the piece must pass first, a certification the worker must hold — are confirmed with the company at onboarding. A scan that breaks a rule is stopped with a message saying why.</p>
           </div>
           <div className="space-y-2">
             {stations.map((s, i) => (
@@ -207,6 +211,19 @@ export default function ShopStationsPanel() {
                   <Button size="sm" variant="outline" className="gap-1" onClick={() => toggleRetire(s)}>
                     {s.is_active ? <><Archive className="w-3.5 h-3.5" />Retire</> : <><RotateCcw className="w-3.5 h-3.5" />Bring back</>}
                   </Button>
+                </div>
+                <div className="col-span-1" />
+                <div className="col-span-5" data-station-gate={s.id}>
+                  <Label className="text-[10px] text-muted-foreground">Piece must pass before starting here</Label>
+                  <select className={selectClass} value={s.requires_inspection || ''} aria-label={`${s.name} requires inspection`} onChange={(e) => updateStation(s.id, { requires_inspection: e.target.value || null })}>
+                    {INSPECTION_GATE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                </div>
+                <div className="col-span-4">
+                  <Label className="text-[10px] text-muted-foreground">Worker certification required</Label>
+                  <select className={selectClass} value={s.required_cert || ''} aria-label={`${s.name} requires certification`} onChange={(e) => updateStation(s.id, { required_cert: e.target.value || null })}>
+                    {CERT_GATE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
                 </div>
               </div>
             ))}

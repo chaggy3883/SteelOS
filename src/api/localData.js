@@ -3,6 +3,7 @@ import { encodeFormulaPin } from '@/lib/pinFormula';
 import { isEmployeeActive, DEACTIVATION_MESSAGE } from '@/lib/employeeAuth';
 import { SHAPE_CLASSES } from '@/data/steelShapeSelector';
 import { SERVICE_SCHEDULE_SEEDS } from '@/lib/serviceScheduleSeedData';
+import { buildShopStationConfig, inspectionGateBlock } from '@/lib/shopStations';
 import { LEGACY_RIGGING_CATEGORY_MAP } from '@/lib/riggingAssetTypes';
 import MATERIAL_CATALOG_SEED from '@/data/materialCatalogSeed.json';
 import { checkCatalogWrite } from '@/lib/materialCatalogRoles';
@@ -3609,26 +3610,23 @@ const assertTenantAccess = (entityName, record) => {
 // record for that piece. Enforced here — inside the mock DB itself — rather
 // than only in the UI, so no caller (this app or a future one) can bypass it.
 const enforcePaintStationLock = (entityName, data) => {
-  if (entityName !== 'station_logs') return;
-  if (Number(data.station_id) !== 6) return;
-
+  if (entityName !== 'station_logs' || data?.station_id == null || !data?.piece_id) return;
   const store = getLocalStore();
-
-  // Module 10b Emergency Bypass: an active Expedite_Part manager override on
-  // this piece skips the QA lock entirely — this is the same hard DB-layer
-  // guard from Module 8, so the bypass has to live here too, not just in the
-  // tablet UI, or it would only ever be cosmetic.
-  const expedited = (store.manager_overrides || []).some(
-    (o) => o.piece_id === data.piece_id && o.override_type === 'Expedite_Part'
-  );
-  if (expedited) return;
-
-  const weldApproved = (store.qa_inspections || []).some(
-    (qa) => qa.piece_id === data.piece_id && qa.stage === '2_Weld' && qa.status === 'Approved'
-  );
-  if (!weldApproved) {
-    throw new Error('Piece cannot be routed to Paint (station 6) without an Approved 2_Weld QA inspection.');
-  }
+  // The station's own rule (Admin → Shop Stations, "Piece must pass before
+  // starting here") for the company that owns this piece — the defaults keep
+  // the original rule: Paint needs an Approved weld inspection. An active
+  // Expedite_Part manager override (Module 10b Emergency Bypass) skips it.
+  const piece = (store.pieces || []).find((p) => p.id === data.piece_id);
+  const companyId = piece?.company_id || data.company_id || getEffectiveCompanyId();
+  const settingRow = (store.SystemSetting || []).find((r) => r.setting_group === 'production' && (!companyId || r.company_id === companyId)) || null;
+  const block = inspectionGateBlock({
+    stationId: data.station_id,
+    pieceId: data.piece_id,
+    pieceLabel: piece?.piece_mark || 'This piece',
+    qaInspections: store.qa_inspections || [],
+    overrides: store.manager_overrides || [],
+  }, buildShopStationConfig(settingRow));
+  if (block) throw new Error(`${block.title}. ${block.message}`);
 };
 
 // Material catalog writes (MaterialShapeType / MaterialSizeOption /

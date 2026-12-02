@@ -23,14 +23,39 @@
 // keep working unchanged. Until the store has loaded a company's config, the
 // cache is the defaults — i.e. exactly the old behavior.
 
+// Station gates (per company, Admin → Shop Stations; confirmed with the
+// customer at onboarding):
+//   requires_inspection  a QA inspection the piece must have passed before
+//                        it can start here ('1_Layout' | '2_Weld' | null)
+//   required_cert        a certification the worker must hold (cert_type)
+// The defaults below are the rules that used to be hard-coded: Paint needs a
+// passed weld inspection; Shot Blaster needs OSHA 10; Iron Worker, Rigging.
 export const DEFAULT_SHOP_STATIONS = Object.freeze([
-  { id: 1, name: 'Receiving', short_code: 'RCV', sort_order: 1, is_active: true, shop_floor_zone_id: '' },
-  { id: 2, name: 'Shot Blaster', short_code: 'BLAST', sort_order: 2, is_active: true, shop_floor_zone_id: '' },
-  { id: 3, name: 'Iron Worker', short_code: 'IRON', sort_order: 3, is_active: true, shop_floor_zone_id: '' },
-  { id: 4, name: 'Drill Line', short_code: 'DRILL', sort_order: 4, is_active: true, shop_floor_zone_id: '' },
-  { id: 5, name: 'Fab (Layout / Tack)', short_code: 'FAB', sort_order: 5, is_active: true, shop_floor_zone_id: '' },
-  { id: 6, name: 'Paint', short_code: 'PAINT', sort_order: 6, is_active: true, shop_floor_zone_id: '' },
+  { id: 1, name: 'Receiving', short_code: 'RCV', sort_order: 1, is_active: true, shop_floor_zone_id: '', requires_inspection: null, required_cert: null },
+  { id: 2, name: 'Shot Blaster', short_code: 'BLAST', sort_order: 2, is_active: true, shop_floor_zone_id: '', requires_inspection: null, required_cert: 'OSHA_10' },
+  { id: 3, name: 'Iron Worker', short_code: 'IRON', sort_order: 3, is_active: true, shop_floor_zone_id: '', requires_inspection: null, required_cert: 'Rigging' },
+  { id: 4, name: 'Drill Line', short_code: 'DRILL', sort_order: 4, is_active: true, shop_floor_zone_id: '', requires_inspection: null, required_cert: null },
+  { id: 5, name: 'Fab (Layout / Tack)', short_code: 'FAB', sort_order: 5, is_active: true, shop_floor_zone_id: '', requires_inspection: null, required_cert: null },
+  { id: 6, name: 'Paint', short_code: 'PAINT', sort_order: 6, is_active: true, shop_floor_zone_id: '', requires_inspection: '2_Weld', required_cert: null },
 ].map((s) => Object.freeze(s)));
+
+export const INSPECTION_GATE_OPTIONS = [
+  { value: '', label: 'Nothing' },
+  { value: '1_Layout', label: 'Layout inspection passed' },
+  { value: '2_Weld', label: 'Weld inspection passed' },
+];
+export const CERT_GATE_OPTIONS = [
+  { value: '', label: 'None' },
+  { value: 'OSHA_10', label: 'OSHA 10' },
+  { value: 'OSHA_30', label: 'OSHA 30' },
+  { value: 'Crane_Operator', label: 'Crane Operator' },
+  { value: 'Forklift', label: 'Forklift' },
+  { value: 'Welding_6G', label: 'Welding 6G' },
+  { value: 'Welding_3G', label: 'Welding 3G' },
+  { value: 'Rigging', label: 'Rigging' },
+];
+const INSPECTION_NAME = { '1_Layout': 'layout', '2_Weld': 'weld' };
+export const certLabel = (c) => CERT_GATE_OPTIONS.find((o) => o.value === c)?.label || String(c || '').replace(/_/g, ' ');
 
 // Standard stations added after the original six (2026-11-05). Ids start at
 // 101 so they can never collide with a company's own added stations (7, 8,
@@ -54,7 +79,13 @@ export const ROUTE_ITEM_TYPES = [
   { value: 'Bolt', label: 'Bolts' },
 ];
 
+// A saved station that predates the gate fields keeps its old built-in rule.
+const defaultGate = (id, field) => DEFAULT_SHOP_STATIONS.find((d) => d.id === Number(id))?.[field] ?? null;
+const gateValue = (raw, field) => (raw?.[field] === undefined ? defaultGate(raw?.id, field) : (raw[field] || null));
+
 const normalizeStation = (raw, index) => ({
+  requires_inspection: gateValue(raw, 'requires_inspection'),
+  required_cert: gateValue(raw, 'required_cert'),
   id: Number(raw?.id),
   name: String(raw?.name || '').trim() || `Station ${raw?.id}`,
   short_code: String(raw?.short_code || '').trim().toUpperCase(),
@@ -141,3 +172,24 @@ export const nextStationInShopOrder = (currentId, config = cachedConfig) => {
   if (idx < 0) return null;
   return all.slice(idx + 1).find((s) => s.is_active) || null;
 };
+
+// --- Station gates ---------------------------------------------------------
+
+// Why a piece can't start at a station yet, or null when it can. Checks the
+// station's required inspection against the piece's QA records; an active
+// Expedite_Part manager override skips it (same as before).
+//   pieceLabel  for the message (piece mark)
+export function inspectionGateBlock({ stationId, pieceId, pieceLabel = 'This piece', qaInspections = [], overrides = [] }, config = cachedConfig) {
+  const st = findStation(stationId, config);
+  const need = st?.requires_inspection;
+  if (!need) return null;
+  if ((overrides || []).some((o) => o.piece_id === pieceId && o.override_type === 'Expedite_Part')) return null;
+  const passed = (qaInspections || []).some((q) => q.piece_id === pieceId && q.stage === need && q.status === 'Approved');
+  if (passed) return null;
+  return {
+    title: `${pieceLabel} can't start at ${st.name} yet`,
+    message: `It hasn't passed ${INSPECTION_NAME[need] || 'its'} inspection. Call the inspector, or check with the office.`,
+  };
+}
+
+export const requiredCertFor = (stationId, config = cachedConfig) => findStation(stationId, config)?.required_cert || null;

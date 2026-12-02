@@ -202,16 +202,29 @@ export default function ShopFloorCommandCenter() {
   // station_logs (the app's existing dwell/efficiency source of truth),
   // additive to a piece_timing_events row for the scan audit trail. `note`/
   // `isOverride` are only ever set by confirmPendingScan below.
+  // Starts a station clock, or — when a station rule stops it (Admin → Shop
+  // Stations, e.g. Paint needs a passed weld inspection) — says why and
+  // returns null instead of failing silently.
+  const startLogOrWarn = async (piece, stationId, nowIso) => {
+    try {
+      return await db.entities.station_logs.create({
+        piece_id: piece.id, employee_id: employeeId || 'Unknown', station_id: stationId,
+        status: 'In_Progress', start_time: nowIso, elapsed_minutes: 0, auto_paused: false,
+      });
+    } catch (e) {
+      toast({ title: `${piece.piece_mark} can't start at ${stationName(stationId)}`, description: e?.message || 'The scan was stopped.', variant: 'destructive' });
+      return null;
+    }
+  };
+
   const recordScanEvent = async ({ piece, stationId, note = '', isOverride = false }) => {
     const nowIso = new Date().toISOString();
     const openHere = stationLogs.find((l) => l.piece_id === piece.id && Number(l.station_id) === Number(stationId) && l.status === 'In_Progress');
 
     if (!openHere) {
       const targetMinutes = normalizeTargetMinutes(stationTargetMinutesInput);
-      const log = await db.entities.station_logs.create({
-        piece_id: piece.id, employee_id: employeeId || 'Unknown', station_id: stationId,
-        status: 'In_Progress', start_time: nowIso, elapsed_minutes: 0, auto_paused: false,
-      });
+      const log = await startLogOrWarn(piece, stationId, nowIso);
+      if (!log) return;
       await db.entities.piece_timing_events.create({
         company_id: piece.company_id, piece_id: piece.id, station_id: stationId, station_log_id: log.id,
         event_type: 'start', scanned_by: employeeId || 'Unknown', scanned_at: nowIso,
@@ -265,10 +278,8 @@ export default function ShopFloorCommandCenter() {
     const priorStart = [...timingEvents]
       .filter((e) => e.piece_id === piece.id && Number(e.station_id) === Number(stationId) && (e.event_type === 'start' || e.event_type === 'resume'))
       .sort((a, b) => new Date(b.scanned_at) - new Date(a.scanned_at))[0];
-    const log = await db.entities.station_logs.create({
-      piece_id: piece.id, employee_id: employeeId || 'Unknown', station_id: stationId,
-      status: 'In_Progress', start_time: nowIso, elapsed_minutes: 0, auto_paused: false,
-    });
+    const log = await startLogOrWarn(piece, stationId, nowIso);
+    if (!log) return;
     await db.entities.piece_timing_events.create({
       company_id: piece.company_id, piece_id: piece.id, station_id: stationId, station_log_id: log.id,
       event_type: 'resume', scanned_by: employeeId || 'Unknown', scanned_at: nowIso,

@@ -217,6 +217,13 @@ export const ONBOARDING_SECTIONS = [
         provides: 'Their station list and normal piece route',
       },
       {
+        key: 'station_rules',
+        label: 'Station rules — inspections and certifications',
+        owner: 'steelos', kind: 'custom', path: '/admin?tab=shop-stations',
+        how: 'Walk the shop process with their shop manager and confirm, station by station, what a piece must pass before it can start there (stock: Paint needs a passed weld inspection) and which certification a worker needs (stock: Shot Blaster OSHA 10, Iron Worker Rigging). Set them on Admin → Shop Stations, then scan a piece that should be stopped and check the message explains why.',
+        provides: 'Their QA hold points and which stations need certified workers',
+      },
+      {
         key: 'shop_layout',
         label: '3D shop floor layout',
         owner: 'steelos_admin', kind: 'custom', path: '/admin?tab=shopfloor',

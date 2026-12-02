@@ -12,7 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useToast } from '@/components/ui/use-toast';
 import { getCertStatus } from '@/lib/certAlerts';
 import { sortPiecesByPriority, hasActiveOverride, getVoidedShopPieceIds } from '@/lib/shopOpsMetrics';
-import { stationName, getActiveStations } from '@/lib/shopStations';
+import { stationName, getActiveStations, inspectionGateBlock, requiredCertFor, certLabel } from '@/lib/shopStations';
 import { pieceLocation, formatDuration } from '@/lib/pieceLocation';
 import { useShopStationConfig } from '@/lib/shopStationsStore';
 import { resolvePieceRoute, routeSourceLabel, completedStationIdsFor, skippedStepWarnings, ON_HOLD_BADGE_TEXT, isOnHoldPieceMark, holdWarningText } from '@/lib/shopRoutes';
@@ -61,13 +61,10 @@ const INSPECTOR_NOTIFY_ROLES = ['inspector', 'quality_manager'];
 // that never configures them. Station ids 5 (QA-gated Fab) and 6 (Paint) and
 // the cert-gated ids below keep their meaning.
 
-// Module 10 safety gate: certain shop-floor stations are "locked" behind a
-// specific active (non-expired) certification. A dispatcher/fabricator can't
-// punch a worker into these stations without HR having that cert on file.
-const STATION_CERT_REQUIREMENTS = {
-  2: 'OSHA_10',
-  3: 'Rigging',
-};
+// Module 10 safety gate: a station can require the worker to hold an active
+// (non-expired) certification — set per station in Admin → Shop Stations
+// ("Worker certification required"; Shot Blaster OSHA 10 and Iron Worker
+// Rigging unless the company changed them). See requiredCertFor.
 
 // Resolves the tablet's typed Employee ID (free text, not a real login) to a
 // real employees record — the same lookup assertStationCertClearance already
@@ -81,14 +78,14 @@ const findEmployeeByNumber = async (employeeNumber) => {
 };
 
 const assertStationCertClearance = async (employeeNumber, stationId) => {
-  const requiredCert = STATION_CERT_REQUIREMENTS[Number(stationId)];
+  const requiredCert = requiredCertFor(stationId);
   if (!requiredCert) return { ok: true };
   const employee = await findEmployeeByNumber(employeeNumber);
   if (!employee) return { ok: true }; // no HR record on file for this ID — nothing to block against
   const certs = await db.entities.employee_certifications.filter({ employee_id: employee.id, cert_type: requiredCert });
   const hasValidCert = certs.some((c) => getCertStatus(c.expiration_date) !== 'Expired');
   if (!hasValidCert) {
-    return { ok: false, message: `${employee.full_name} needs a valid ${requiredCert.replace(/_/g, ' ')} certification for ${stationName(stationId)}.` };
+    return { ok: false, message: `${employee.full_name} needs a valid ${certLabel(requiredCert)} certification for ${stationName(stationId)}.` };
   }
   return { ok: true };
 };
@@ -454,9 +451,19 @@ export default function ShopFabrication() {
     return layoutApproved ? '2_Weld' : '1_Layout';
   };
 
+  // The station's "must pass before starting here" rule (Admin → Shop
+  // Stations). Shows why and returns true when the piece is blocked.
+  const blockedAtStation = async (piece, stationId) => {
+    const qa = await db.entities.qa_inspections.filter({ piece_id: piece.id }, '-created_date', 200).catch(() => qaInspections);
+    const block = inspectionGateBlock({ stationId, pieceId: piece.id, pieceLabel: piece.piece_mark, qaInspections: qa, overrides });
+    if (block) toast({ title: block.title, description: block.message, variant: 'destructive' });
+    return !!block;
+  };
+
   const startWork = async (pieceOverride, options = {}) => {
     const target = pieceOverride || selectedPiece;
     if (!target || target.workflow_status === 'Inspector_Queue' || target.workflow_status === 'Received') return { ok: false };
+    if (await blockedAtStation(target, target.current_station_id)) return { ok: false };
     const expedited = hasActiveOverride(overrides, target.id, 'Expedite_Part');
     if (!expedited) {
       const clearance = await assertStationCertClearance(employeeId, target.current_station_id);
@@ -467,15 +474,22 @@ export default function ShopFabrication() {
     }
     const resumingFromPause = target.workflow_status === 'Paused';
     const nowIso = new Date().toISOString();
-    const log = await db.entities.station_logs.create({
-      piece_id: target.id,
-      employee_id: employeeId,
-      station_id: target.current_station_id,
-      status: 'In_Progress',
-      start_time: nowIso,
-      elapsed_minutes: 0,
-      auto_paused: false,
-    });
+    let log;
+    try {
+      log = await db.entities.station_logs.create({
+        piece_id: target.id,
+        employee_id: employeeId,
+        station_id: target.current_station_id,
+        status: 'In_Progress',
+        start_time: nowIso,
+        elapsed_minutes: 0,
+        auto_paused: false,
+      });
+    } catch (e) {
+      // Any rule the database enforces — say why instead of failing silently.
+      toast({ title: `${target.piece_mark} can't start at ${stationName(target.current_station_id)}`, description: e?.message || 'The scan was stopped.', variant: 'destructive' });
+      return { ok: false, message: e?.message };
+    }
     setStationLogs((prev) => [log, ...prev]);
 
     // Any authorized worker can pick up a Paused piece — current_worker_id
@@ -720,9 +734,9 @@ export default function ShopFabrication() {
     const targetStationId = tabletStationId || Number(found.current_station_id);
     const moving = targetStationId !== Number(found.current_station_id);
     const warnings = await startWarningsFor(found, targetStationId);
-    if (moving && targetStationId === 6 && found.workflow_status !== 'Paint_Unlocked') {
-      warnings.push(`${found.piece_mark} hasn't passed weld inspection yet.`);
-    }
+    // A station rule the piece doesn't meet stops the scan here, with the
+    // reason, before anything moves (Admin → Shop Stations).
+    if (await blockedAtStation(found, targetStationId)) { refocus(); return; }
     const othersOnIt = [...new Set(stationLogs.filter((l) => l.piece_id === found.id && l.status === 'In_Progress').map((l) => l.employee_id).filter(Boolean))];
     if (othersOnIt.length) warnings.push(`${found.piece_mark} is also open for ${othersOnIt.join(', ')}.`);
     if (!(await askToStart({ title: `Before you start ${found.piece_mark} at ${stationName(targetStationId)}`, warnings }))) { refocus(); return; } // one confirm, never a block
@@ -793,15 +807,22 @@ export default function ShopFabrication() {
   const resumeWork = async (pausedLog) => {
     const target = (pausedLog && pieces.find((p) => p.id === pausedLog.piece_id)) || selectedPiece;
     if (!target) return;
-    const log = await db.entities.station_logs.create({
-      piece_id: target.id,
-      employee_id: employeeId,
-      station_id: pausedLog?.station_id ?? target.current_station_id,
-      status: 'In_Progress',
-      start_time: new Date().toISOString(),
-      elapsed_minutes: 0,
-      auto_paused: false,
-    });
+    const resumeStation = pausedLog?.station_id ?? target.current_station_id;
+    let log;
+    try {
+      log = await db.entities.station_logs.create({
+        piece_id: target.id,
+        employee_id: employeeId,
+        station_id: resumeStation,
+        status: 'In_Progress',
+        start_time: new Date().toISOString(),
+        elapsed_minutes: 0,
+        auto_paused: false,
+      });
+    } catch (e) {
+      toast({ title: `${target.piece_mark} can't resume at ${stationName(resumeStation)}`, description: e?.message || 'Stopped.', variant: 'destructive' });
+      return;
+    }
     setStationLogs((prev) => [log, ...prev]);
     const worker = await findEmployeeByNumber(employeeId);
     const updatedPiece = await db.entities.pieces.update(target.id, { current_worker_id: worker?.id || null });
